@@ -237,6 +237,13 @@ void Interrupt(NodeContext &node) {
     InterruptREST();
     InterruptTorControl();
     InterruptMapPort();
+#if ENABLE_CHRONIK
+    // Interrupting Chronik resumes a paused indexer. Do this before any
+    // shutdown step waits for validation callbacks blocked on the queue.
+    if (node.args->GetBoolArg("-chronik", DEFAULT_CHRONIK)) {
+        chronik::Interrupt();
+    }
+#endif
     if (node.avalanche) {
         // Avalanche needs to be stopped before we interrupt the thread group as
         // the scheduler will stop working then.
@@ -522,6 +529,7 @@ void SetupServerArgs(NodeContext &node) {
         "-enableminerfund",
         "-chronikallowpause",
         "-chronikcors",
+        "-chronikmaxqueuedevents",
         // GUI args. These will be overwritten by SetupUIArgs for the GUI
         "-allowselfsignedrootcertificates",
         "-choosedatadir",
@@ -849,6 +857,13 @@ void SetupServerArgs(NodeContext &node) {
                    "Output some performance statistics (e.g. num cache hits, "
                    "seconds spent) into a <datadir>/perf folder. (default: 0)",
                    ArgsManager::ALLOW_ANY, OptionsCategory::CHRONIK);
+#if ENABLE_CHRONIK_NATIVE
+    argsman.AddArg("-chronikqueryworkers=<n>",
+                   "Threads answering Chronik HTTP/WebSocket queries, 0 for "
+                   "min(8, cores / 2) (native Chronik only; default: 0)",
+                   ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY,
+                   OptionsCategory::CHRONIK);
+#endif
     argsman.AddArg("-chronikscripthashindex",
                    "Enable the scripthash index for the Chronik indexer "
                    "(default: 1 if chronikelectrumbind is set, 0 otherwise) ",
