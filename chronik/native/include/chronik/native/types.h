@@ -89,24 +89,24 @@ struct TxOutput {
      * synthetic native-output frame produced by the V2 adapter. The core never
      * interprets these bytes beyond script classification/compression.
      */
-    Bytes script;
+    Bytes script{};
     bool operator==(const TxOutput &) const = default;
 };
 
 struct Coin {
-    TxOutput output;
+    TxOutput output{};
     int32_t height{};
     bool is_coinbase{};
     bool operator==(const Coin &) const = default;
 };
 
 struct TxInput {
-    OutPoint prev_out;
+    OutPoint prev_out{};
     /** scriptSig, or host-defined (V2: coinbase data / witness[0].script). */
-    Bytes script;
+    Bytes script{};
     uint32_t sequence{};
     /** Spent coin; Coin{} for coinbase (as Rust), nullopt if unresolved (decoded txs). */
-    std::optional<Coin> coin;
+    std::optional<Coin> coin{};
     bool operator==(const TxInput &) const = default;
 };
 

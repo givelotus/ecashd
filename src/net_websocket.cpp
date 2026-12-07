@@ -88,7 +88,11 @@ bool WaitFor(const Sock &sock, Sock::Event events, Clock::time_point deadline,
 }
 
 bool WouldBlock() {
-    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+    return errno == EAGAIN
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+           || errno == EWOULDBLOCK
+#endif
+           || errno == EINTR;
 }
 
 bool WriteAll(WebSocketByteLayer &layer, const HandshakeSock &sock,
