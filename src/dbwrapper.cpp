@@ -25,8 +25,12 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
 
 namespace {
 std::atomic<uint64_t> g_mem_db_counter{0};
@@ -383,7 +387,11 @@ CDBWrapper::CDBWrapper(const DBParams &params)
         m_active_path =
             fs::temp_directory_path() /
             fs::PathFromString(strprintf("lotus_mdbx_mem_%d_%llu",
+#ifdef _WIN32
+                                         static_cast<int>(_getpid()),
+#else
                                          static_cast<int>(getpid()),
+#endif
                                          static_cast<unsigned long long>(id)));
         std::error_code ec;
         fs::remove_all(m_active_path, ec);
@@ -713,8 +721,12 @@ void CDBWrapper::PrefetchSortedRawKeys(
         if (page_base != last_page) {
             const size_t span =
                 ((addr - page_base) + val.iov_len + 4095u) & ~size_t(4095u);
+#ifndef _WIN32
             (void)::posix_madvise(reinterpret_cast<void *>(page_base), span,
                                   POSIX_MADV_WILLNEED);
+#else
+            (void)span;
+#endif
             last_page = page_base;
         }
     };
