@@ -26,7 +26,7 @@
 #include <utility>
 #include <vector>
 
-#ifdef BOOST_ASIO_HAS_LOCAL_SOCKETS
+#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS) && !defined(WIN32)
 #include <boost/asio/local/stream_protocol.hpp>
 #include <sys/socket.h>
 #define HAVE_P2P_WEBSOCKET_BRIDGE 1
