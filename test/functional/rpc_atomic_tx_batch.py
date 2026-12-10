@@ -123,8 +123,14 @@ class AtomicTxBatchTest(BitcoinTestFramework):
         assert node.testrawtxbatch(signed, 0)["allowed"]
         assert_equal(node.getrawmempool(), [])
         assert node.submitrawtxbatch(signed, 0)["accepted"]
-        for relay_node in self.nodes:
-            relay_node.bumpmocktime(60)
+        node.syncwithvalidationinterfacequeue()
+
+        def peer_synced():
+            for relay_node in self.nodes:
+                relay_node.bumpmocktime(60)
+            return len(peer.getrawmempool()) == len(signed_ids)
+
+        self.wait_until(peer_synced, timeout=60)
         self.sync_mempools()
         assert_equal(sorted(node.getrawmempool()), sorted(signed_ids))
         assert_equal(sorted(peer.getrawmempool()), sorted(signed_ids))

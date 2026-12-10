@@ -152,7 +152,7 @@ class P2PWebSocketRequireTLSTest(BitcoinTestFramework):
         for port in (p2p_port(0), self.public_port(), rpc_port(0)):
             assert_equal(upgrade(port), 404)
             assert self.accepted(upgrade(port, tls=True))
-        assert_equal(self.peers(), [])
+        self.wait_no_peers()
         for port in (p2p_port(0), self.public_port()):
             peer = P2PWebSocketClient(
                 f"wss://127.0.0.1:{port}/p2p/ws",

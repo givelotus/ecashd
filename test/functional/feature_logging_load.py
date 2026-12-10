@@ -56,6 +56,7 @@ class LoggingLoadTest(BitcoinTestFramework):
             )
             assert self.nodes[index].getblockchaininfo()["initialblockdownload"]
             self.connect_nodes(index, 0)
+        self.connect_nodes(1, 2)
         self.sync_blocks(timeout=180)
         self.wait_until(
             lambda: all(
@@ -74,6 +75,7 @@ class LoggingLoadTest(BitcoinTestFramework):
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(send_chunk, range(8)))
+        source.syncwithvalidationinterfacequeue()
         self.sync_mempools(timeout=180)
         for node in self.nodes:
             assert_equal(node.getmempoolinfo()["size"], 1000)
