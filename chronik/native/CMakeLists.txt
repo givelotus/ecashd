@@ -75,6 +75,9 @@ target_include_directories(chronik_native_core
         "${CHRONIK_NATIVE_ROOT}"
 )
 target_link_libraries(chronik_native_core PUBLIC Boost::headers)
+if(WIN32)
+    target_link_libraries(chronik_native_core PUBLIC ws2_32 mswsock)
+endif()
 set_target_properties(chronik_native_core PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
