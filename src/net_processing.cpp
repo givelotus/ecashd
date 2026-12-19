@@ -9872,6 +9872,8 @@ bool PeerManagerImpl::ProcessMessages(const Config &config, CNode *pfrom,
         }
     }
 
+    const bool shorttx_owed{m_v2_protocol_handler.SendPendingShortTx(*pfrom)};
+
     // Verdicts from the admission thread come first: serially they would
     // have been handled before anything that follows.
     const bool parallel_admission = m_tx_admission_running.load();
@@ -9895,6 +9897,10 @@ bool PeerManagerImpl::ProcessMessages(const Config &config, CNode *pfrom,
         if (!peer->m_getdata_requests.empty()) {
             return true;
         }
+    }
+
+    if (shorttx_owed) {
+        return admission_progress;
     }
 
     // Don't bother if send buffer is too full to respond anyway

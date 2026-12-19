@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <iterator>
 #include <mutex>
 #include <unordered_set>
 
@@ -509,6 +510,7 @@ bool V2PeerProtocolHandler::HasPendingShortTxRequests(NodeId peer_id) const {
 
 void V2PeerProtocolHandler::RemovePeer(NodeId peer_id) {
     LOCK(m_mutex);
+    m_shorttx_replies.erase(peer_id);
     for (auto it = m_pending_shorttx_requests.begin();
          it != m_pending_shorttx_requests.end();) {
         if (it->first.peer_id == peer_id) {
@@ -587,14 +589,8 @@ void V2PeerProtocolHandler::HandleGetShortTx(
         std::vector<CTransactionRef> resolved{
             m_relay_epochs->ResolveRelayShortIds(req.context_id,
                                                  req.short_ids)};
-        if (!resolved.empty()) {
-            ShortTxResponse resp;
-            resp.scope = req.scope;
-            resp.context_id = req.context_id;
-            resp.txs = std::move(resolved);
-            m_connman.PushMessage(&pfrom,
-                                  NetMsg::Make(NetMsgType::SHORTTX, resp));
-        }
+        QueueShortTxReplies(pfrom, SplitShortTxReply(
+                                      req.scope, req.context_id, std::move(resolved)));
         return;
     }
 
@@ -618,13 +614,84 @@ void V2PeerProtocolHandler::HandleGetShortTx(
 
     std::vector<CTransactionRef> resolved = ResolveShortIds(
         scope, req.context_id, req.salt_k0, req.salt_k1, req.short_ids);
-    if (!resolved.empty()) {
+    QueueShortTxReplies(pfrom, SplitShortTxReply(
+                                  req.scope, req.context_id, std::move(resolved)));
+}
+
+void V2PeerProtocolHandler::QueueShortTxReplies(
+    CNode &pfrom, std::vector<ShortTxResponse> replies) {
+    if (replies.empty()) {
+        return;
+    }
+    {
+        LOCK(m_mutex);
+        auto &owed{m_shorttx_replies[pfrom.GetId()]};
+        owed.insert(owed.end(), std::make_move_iterator(replies.begin()),
+                    std::make_move_iterator(replies.end()));
+    }
+    SendPendingShortTx(pfrom);
+}
+
+bool V2PeerProtocolHandler::SendPendingShortTx(CNode &pfrom) {
+    // A request of up to 4096 short ids can name hundreds of megabytes of
+    // transactions: they are queued as the peer reads, a reply at a time,
+    // so its send buffer holds at most one reply past its limit.
+    while (true) {
         ShortTxResponse resp;
-        resp.scope = req.scope;
-        resp.context_id = req.context_id;
-        resp.txs = std::move(resolved);
+        {
+            LOCK(m_mutex);
+            const auto it{m_shorttx_replies.find(pfrom.GetId())};
+            if (it == m_shorttx_replies.end()) {
+                return false;
+            }
+            if (pfrom.fPauseSend) {
+                return true;
+            }
+            resp = std::move(it->second.front());
+            it->second.pop_front();
+            if (it->second.empty()) {
+                m_shorttx_replies.erase(it);
+            }
+        }
         m_connman.PushMessage(&pfrom, NetMsg::Make(NetMsgType::SHORTTX, resp));
     }
+}
+
+std::vector<ShortTxResponse> SplitShortTxReply(uint8_t scope,
+                                               const uint256 &context_id,
+                                               std::vector<CTransactionRef> txs) {
+    ShortTxResponse resp;
+    resp.scope = scope;
+    resp.context_id = context_id;
+    // An empty reply, with room for the widest transaction count.
+    const uint64_t fixed{::GetSerializeSize(resp) +
+                         GetSizeOfCompactSize(ShortTxResponse::MAX_TXS) - 1};
+    std::vector<ShortTxResponse> replies;
+    uint64_t size{fixed};
+    ShortTxResponse one;
+    const uint64_t empty{::GetSerializeSize(one)};
+    for (CTransactionRef &tx : txs) {
+        // The transaction's bytes as the reply encodes it.
+        one.txs.assign(1, tx);
+        const uint64_t bytes{::GetSerializeSize(one) - empty};
+        if (fixed + bytes > MAX_PROTOCOL_MESSAGE_LENGTH) {
+            continue;
+        }
+        if (resp.txs.size() == ShortTxResponse::MAX_TXS ||
+            size + bytes > MAX_PROTOCOL_MESSAGE_LENGTH) {
+            replies.push_back(std::move(resp));
+            resp = ShortTxResponse{};
+            resp.scope = scope;
+            resp.context_id = context_id;
+            size = fixed;
+        }
+        resp.txs.push_back(std::move(tx));
+        size += bytes;
+    }
+    if (!resp.txs.empty()) {
+        replies.push_back(std::move(resp));
+    }
+    return replies;
 }
 
 ShortTxResponse DecodeShortTxResponse(DataStream &stream) {

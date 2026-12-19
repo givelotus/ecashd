@@ -105,6 +105,12 @@ struct ShortTxResponse {
     }
 };
 
+/**
+ * Make bounded SHORTTX replies with the existing transaction wire encoding.
+ */
+std::vector<ShortTxResponse> SplitShortTxReply(
+    uint8_t scope, const uint256 &context_id, std::vector<CTransactionRef> txs);
+
 /** Decode bounded SHORTTX bodies in wire order, warming transaction caches.
  * Leaves any trailing message bytes unread, like ShortTxResponse deserialization.
  */
@@ -371,6 +377,9 @@ public:
     /**
      * Clean up all per-peer state when a peer disconnects.
      */
+    //! Drain a peer's pending SHORTTX replies while its send buffer has room.
+    bool SendPendingShortTx(CNode &pfrom) EXCLUSIVE_LOCKS_REQUIRED(!m_mutex);
+
     void RemovePeer(NodeId peer_id) EXCLUSIVE_LOCKS_REQUIRED(!m_mutex);
     void RemovePeer(CNode &pnode) EXCLUSIVE_LOCKS_REQUIRED(!m_mutex);
 
@@ -431,6 +440,12 @@ private:
 
     bool PeerSupportsUtxoShardsLocked(NodeId peer_id) const
         EXCLUSIVE_LOCKS_REQUIRED(m_mutex);
+    void QueueShortTxReplies(CNode &pfrom,
+                             std::vector<ShortTxResponse> replies)
+        EXCLUSIVE_LOCKS_REQUIRED(!m_mutex);
+    std::unordered_map<NodeId, std::deque<ShortTxResponse>>
+        m_shorttx_replies GUARDED_BY(m_mutex);
+
     void GetScopedTransactionsAndRoot(ReconScope scope,
                                       const uint256 &context_id,
                                       std::vector<CTransactionRef> &out_txs,
