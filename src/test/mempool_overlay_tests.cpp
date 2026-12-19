@@ -317,7 +317,7 @@ BOOST_AUTO_TEST_CASE(stacked_cow_overlays_and_chained_lookup) {
     BOOST_CHECK_EQUAL(net_inserted.size(), 2U); // tx1:1 and tx3:0
 }
 
-BOOST_AUTO_TEST_CASE(positional_merkle_root_and_syndromes) {
+BOOST_AUTO_TEST_CASE(positional_merkle_root) {
     lotus::v2::MerklixOverlayManager mgr_a;
     lotus::v2::MerklixOverlayManager mgr_b;
     lotus::v2::Hash parent_id{};
@@ -345,30 +345,8 @@ BOOST_AUTO_TEST_CASE(positional_merkle_root_and_syndromes) {
                       kNumTxs - 2);
 
     const auto &spec_a = mgr_a.GetSpeculativeOverlay();
-    const auto &spec_b = mgr_b.GetSpeculativeOverlay();
 
-    // 1. Verify GF(2^64) algebraic syndrome (s1, s3, s5) recovers the exact 2 missing txs
-    const auto delta_syn =
-        spec_a.GetSyndrome().SymmetricDifference(spec_b.GetSyndrome());
-    const auto decoded = lotus::v2::DecodeBucketSyndrome(delta_syn);
-    BOOST_CHECK(decoded.status == lotus::v2::ReconcileStatus::Decoded);
-    BOOST_REQUIRE_EQUAL(decoded.roots.size(), 2U);
-
-    const auto [k0, k1] = spec_a.GetSipHashKey();
-    lotus::v2::Hash id_missing_1{}, id_missing_2{};
-    std::memcpy(id_missing_1.data(),
-                std::get<0>(batch_a[kNumTxs - 2])->GetId().begin(), 32);
-    std::memcpy(id_missing_2.data(),
-                std::get<0>(batch_a[kNumTxs - 1])->GetId().begin(), 32);
-    uint64_t s_missing_1 = lotus::v2::ComputeShortTxId(k0, k1, id_missing_1);
-    uint64_t s_missing_2 = lotus::v2::ComputeShortTxId(k0, k1, id_missing_2);
-    if (s_missing_1 > s_missing_2) {
-        std::swap(s_missing_1, s_missing_2);
-    }
-    BOOST_CHECK_EQUAL(decoded.roots[0], s_missing_1);
-    BOOST_CHECK_EQUAL(decoded.roots[1], s_missing_2);
-
-    // 2. Verify O(log N) positional Merkle root matches standard BlockMerkleRoot
+    // Verify O(log N) positional Merkle root matches standard BlockMerkleRoot
     const CTransactionRef cb = MakeTestCoinbaseTx(200, 50 * COIN);
     CBlock block;
     block.vtx.push_back(cb);
@@ -395,7 +373,7 @@ BOOST_AUTO_TEST_CASE(positional_merkle_root_and_syndromes) {
     BOOST_CHECK(lotus::v2::ComputeMerkleRootFromLeftSpine(cb_txid, branch) ==
                 fast_merkle);
 
-    // 3. Verify lazy UtxoRoot digest matches eager CommitStateRootInHeader mode
+    // Verify lazy UtxoRoot digest matches eager CommitStateRootInHeader mode
     lotus::v2::MempoolOverlayLayer eager_layer(
         parent_id, nullptr, lotus::v2::GetInitialV2MonetaryState(), 200,
         1700000100);

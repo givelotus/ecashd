@@ -384,11 +384,6 @@ public:
 
     Hash ComputePositionalMerkleRoot(const Hash &coinbase_txid) const;
 
-    const BucketSyndrome &GetSyndrome() const noexcept { return syndrome_; }
-    std::pair<uint64_t, uint64_t> GetSipHashKey() const noexcept {
-        return {siphash_k0_, siphash_k1_};
-    }
-
     const std::map<Hash, OverlayTxEntry, CtorTxIdCompare> &
     GetOrderedTxs() const noexcept {
         return active_txs_;
@@ -426,9 +421,6 @@ private:
     int64_t total_sigchecks_{0};
     uint64_t total_bytes_{0};
     size_t conflict_count_{0};
-    uint64_t siphash_k0_{0};
-    uint64_t siphash_k1_{0};
-    BucketSyndrome syndrome_{};
 
     mutable bool positional_merkle_dirty_{true};
     mutable Hash null_merkle_root_{};

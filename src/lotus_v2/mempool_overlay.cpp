@@ -1688,9 +1688,6 @@ Hash UtxoOverlayArena::RootDigest() const {
 
 MempoolOverlayLayer::MempoolOverlayLayer()
     : base_mon_state_(GetInitialV2MonetaryState()) {
-    const auto [k0, k1] = DeriveEpochSipHashKey(parent_block_id_, layer_id_);
-    siphash_k0_ = k0;
-    siphash_k1_ = k1;
 }
 
 MempoolOverlayLayer::MempoolOverlayLayer(
@@ -1725,10 +1722,6 @@ void MempoolOverlayLayer::Reset(const Hash &parent_block_id,
     total_sigchecks_ = 0;
     total_bytes_ = 0;
     conflict_count_ = 0;
-    const auto [k0, k1] = DeriveEpochSipHashKey(parent_block_id_, layer_id_);
-    siphash_k0_ = k0;
-    siphash_k1_ = k1;
-    syndrome_ = BucketSyndrome{};
 
     positional_merkle_dirty_ = true;
     null_merkle_root_ = Hash{};
@@ -1847,7 +1840,6 @@ bool MempoolOverlayLayer::AddTransaction(
     total_fees_sats_ += fee_sats;
     total_sigchecks_ += sigchecks;
     total_bytes_ += linear_cost;
-    syndrome_.Add(ComputeShortTxId(siphash_k0_, siphash_k1_, tx_id));
     positional_merkle_dirty_ = true;
 
     for (const auto &op : spent_outpoints) {
@@ -1959,7 +1951,6 @@ size_t MempoolOverlayLayer::AddTransactionBatch(
         total_fees_sats_ += entry.fee_sats;
         total_sigchecks_ += entry.sigchecks;
         total_bytes_ += entry.linear_cost;
-        syndrome_.Add(ComputeShortTxId(siphash_k0_, siphash_k1_, entry.tx_id));
 
         for (const auto &op : entry.spent_outpoints) {
             const uint32_t new_ref = ++spent_outpoints_[op];
@@ -2068,7 +2059,6 @@ bool MempoolOverlayLayer::RemoveTransaction(const Hash &tx_id) {
     total_bytes_ = (total_bytes_ >= entry.linear_cost)
                        ? (total_bytes_ - entry.linear_cost)
                        : 0;
-    syndrome_.Remove(ComputeShortTxId(siphash_k0_, siphash_k1_, tx_id));
     positional_merkle_dirty_ = true;
 
     for (const auto &coin : entry.created_coins) {
