@@ -19,6 +19,7 @@
 #include <sync.h>
 #include <tinyformat.h>
 #include <tls_util.h>
+#include <util/overflow.h>
 #include <util/strencodings.h>
 #include <util/thread.h>
 #include <util/threadnames.h>
@@ -407,8 +408,9 @@ public:
         // A large legitimate message must finish before it can be consumed.
         // Include already granted QUIC window credit, but bound aggregate
         // partial frames so five streams cannot each retain a max-size frame.
-        const uint64_t limit{m_receive_limit + quic_frame::MaxFrameLength() +
-                             4 + MAX_RECEIVE_WINDOW};
+        const uint64_t limit{SaturatingAdd(
+            SaturatingAdd(m_receive_limit, quic_frame::MaxFrameLength()),
+            uint64_t{4} + MAX_RECEIVE_WINDOW)};
         if (buffered > limit || len > limit - buffered) {
             RejectReceiveLimit(session);
             return;
