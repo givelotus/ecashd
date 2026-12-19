@@ -7,6 +7,7 @@
 #include <chainparams.h>
 #include <config.h>
 #include <interfaces/chain.h>
+#include <key_io.h>
 #include <logging.h>
 #include <lotus_v2/fee_hysteresis.h>
 #include <wallet/fees.h>
