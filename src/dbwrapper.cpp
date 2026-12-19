@@ -881,8 +881,7 @@ bool CDBWrapper::IsEmpty() {
     return !(it->Valid());
 }
 
-CDBIterator::CDBIterator(const CDBWrapper &parent, bool strict)
-    : parent(parent), m_strict(strict) {
+CDBIterator::CDBIterator(const CDBWrapper &parent) : parent(parent) {
     m_txn = parent.AcquireReadTxn();
     try {
         m_cursor = parent.AcquireReadCursor(m_txn);
@@ -920,7 +919,7 @@ void CDBIterator::SeekToFirst() {
         m_valid = true;
     } else {
         m_valid = false;
-        if (m_strict && rc != MDBX_NOTFOUND) {
+        if (rc != MDBX_NOTFOUND) {
             dbwrapper_private::HandleError(rc, "CDBIterator::SeekToFirst");
         }
     }
@@ -938,7 +937,7 @@ void CDBIterator::SeekBytes(Span<const uint8_t> key) {
         m_valid = true;
     } else {
         m_valid = false;
-        if (m_strict && rc != MDBX_NOTFOUND) {
+        if (rc != MDBX_NOTFOUND) {
             dbwrapper_private::HandleError(rc, "CDBIterator::SeekBytes");
         }
     }
@@ -959,7 +958,7 @@ void CDBIterator::Next() {
         m_valid = true;
     } else {
         m_valid = false;
-        if (m_strict && rc != MDBX_NOTFOUND) {
+        if (rc != MDBX_NOTFOUND) {
             dbwrapper_private::HandleError(rc, "CDBIterator::Next");
         }
     }
