@@ -9,6 +9,7 @@
 #include <net_quic/quic_certificate.h>
 #include <net_quic/quic_engine.h>
 #include <net_quic/udp_socket.h>
+#include <net_quic/webtransport_h3.h>
 #include <net_quic/webtransport_wire.h>
 
 #include <netaddress.h>
