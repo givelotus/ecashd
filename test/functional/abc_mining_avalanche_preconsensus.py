@@ -22,6 +22,7 @@ class AvalancheMiningPreconsensusTest(BitcoinTestFramework):
     noban_tx_relay = True
     extra_args = [
         [
+            "-snowstorm=0",
             "-avacooldown=0",
             "-avaproofstakeutxoconfirmations=1",
             "-avaproofstakeutxodustthreshold=1000000",
@@ -33,6 +34,7 @@ class AvalancheMiningPreconsensusTest(BitcoinTestFramework):
             "-avalanchepreconsensus=0",
         ],
         [
+            "-snowstorm=0",
             "-avacooldown=0",
             "-avaproofstakeutxoconfirmations=1",
             "-avaproofstakeutxodustthreshold=1000000",

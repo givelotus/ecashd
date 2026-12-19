@@ -49,6 +49,7 @@ class AvalancheTransactionVotingTest(BitcoinTestFramework):
     noban_tx_relay = True
     extra_args = [
         [
+            "-snowstorm=0",
             "-avacooldown=0",
             "-avaproofstakeutxoconfirmations=1",
             # Low enough for coinbase transactions to be staked in valid proofs
