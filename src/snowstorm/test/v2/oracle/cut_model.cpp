@@ -8,17 +8,26 @@
 namespace snowstorm_v2_oracle::cut {
 Result select(std::span<const Body> open, std::span<const Body> prefix, std::span<const Body> other,
               const std::set<Key> &contested, std::span<const Body> kept_active, const std::set<u64> &final_out_ids) {
-    // Kahn's algorithm over open-to-open spend edges, with a min-heap on incarnation.
+    // Visit a child only after each tracked parent TxId is in the prefix or selected.
     const std::size_t n = open.size();
-    std::vector<std::vector<std::size_t>> children(n);
+    std::set<Hash32> prefix_txids;
+    for (const auto &body : prefix) prefix_txids.insert(body.key.txid);
+    std::set<Hash32> tracked_txids;
+    for (const auto bodies : {open, other, kept_active}) {
+        for (const auto &body : bodies) tracked_txids.insert(body.key.txid);
+    }
+    std::map<Hash32, std::vector<std::size_t>> children;
     std::vector<std::size_t> indegree(n, 0);
     for (std::size_t c = 0; c < n; ++c) {
-        for (std::size_t p = 0; p < n; ++p) {
-            if (c != p && spends(open[c], open[p])) {
-                children[p].push_back(c);
-                ++indegree[c];
+        std::set<Hash32> waiting;
+        for (const auto &input : open[c].inputs) {
+            if (input.txid != open[c].key.txid && tracked_txids.contains(input.txid) &&
+                !prefix_txids.contains(input.txid)) {
+                waiting.insert(input.txid);
             }
         }
+        indegree[c] = waiting.size();
+        for (const auto &txid : waiting) children[txid].push_back(c);
     }
     using Ready = std::pair<u64, std::size_t>;
     std::priority_queue<Ready, std::vector<Ready>, std::greater<>> ready;
@@ -26,6 +35,7 @@ Result select(std::span<const Body> open, std::span<const Body> prefix, std::spa
         if (indegree[i] == 0) ready.push({open[i].incarnation, i});
     }
     Result result;
+    std::vector<bool> visited(n);
     std::vector<const Body *> chosen;
     // §3.1: a parent requirement is met by TxId, by any body with it in the prefix or selected.
     const auto txid_met = [&](const Hash32 &txid) {
@@ -36,6 +46,7 @@ Result select(std::span<const Body> open, std::span<const Body> prefix, std::spa
     while (!ready.empty()) {
         const auto index = ready.top().second;
         ready.pop();
+        visited[index] = true;
         const Body &body = open[index];
         result.visit.push_back(body.key);
         bool conflicts_prefix = false, conflicts_selected = false, parents_met = true;
@@ -54,14 +65,20 @@ Result select(std::span<const Body> open, std::span<const Body> prefix, std::spa
         if (clean && !conflicts_prefix && !conflicts_selected) {
             result.selected.push_back(body.key);
             chosen.push_back(&body);
+            const auto waiting = children.extract(body.key.txid);
+            if (!waiting.empty()) {
+                for (const auto child : waiting.mapped()) {
+                    if (--indegree[child] == 0) ready.push({open[child].incarnation, child});
+                }
+            }
         } else if (clean && !conflicts_prefix) {
             result.active_out.push_back(body.key);
         } else {
             result.deferred.push_back(body.key);
         }
-        for (const auto child : children[index]) {
-            if (--indegree[child] == 0) ready.push({open[child].incarnation, child});
-        }
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!visited[i]) result.deferred.push_back(open[i].key);
     }
     return result;
 }

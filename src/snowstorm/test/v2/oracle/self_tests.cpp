@@ -586,6 +586,7 @@ void cut_cases() {
     // §5.4: the loser is voted on from stored OUT, and its child waits for it.
     CHECK(result.active_out.size() == 1 && result.active_out[0] == b.key);
     CHECK(result.deferred.size() == 1 && result.deferred[0] == kid.key);
+    CHECK((result.visit == std::vector<o::Key>{a.key, b.key}));
     CHECK(c::postconditions_hold(conflict, {}, result));
     // Conflict with the prefix, and parent in the prefix.
     const std::vector<o::Body> prefix{a};
