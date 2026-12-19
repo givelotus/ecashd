@@ -92,11 +92,20 @@ std::vector<fs::path> ListWalletDir() {
             const auto path_str = it->path().native().substr(offset);
             const fs::path path{path_str.begin(), path_str.end()};
 
-            if (it->status().type() == fs::file_type::directory &&
-                IsBerkeleyBtree(it->path() / "wallet.dat")) {
-                // Found a directory which contains wallet.dat btree file, add
-                // it as a wallet.
-                paths.emplace_back(path);
+            if (it->status().type() == fs::file_type::directory) {
+                std::error_code dir_error;
+                fs::directory_iterator(it->path(), dir_error);
+                if (dir_error) {
+                    LogInfoEvent(
+                        BCLog::ALL, "wallet_directory_scan_failed",
+                        "{source_function}: Error scanning {path}: {error}")
+                        .Field(BCLog::LogField::SourceFunction, __func__)
+                        .Field(BCLog::LogField::Path, fs::PathToString(it->path()))
+                        .Field(BCLog::LogField::Error, dir_error.message());
+                    it.disable_recursion_pending();
+                } else if (IsBerkeleyBtree(it->path() / "wallet.dat")) {
+                    paths.emplace_back(path);
+                }
             } else if (it.depth() == 0 &&
                        it->symlink_status().type() == fs::file_type::regular &&
                        IsBerkeleyBtree(it->path())) {
