@@ -377,7 +377,8 @@ void V2PeerProtocolHandler::SetScopedTransactions(
 
 void V2PeerProtocolHandler::GetScopedTransactionsAndRoot(
     ReconScope scope, const uint256 &context_id,
-    std::vector<CTransactionRef> &out_txs, uint256 *out_root) const {
+    std::vector<CTransactionRef> &out_txs, uint256 *out_root,
+    bool include_mempool) const {
     {
         LOCK(m_mutex);
         auto it = m_scoped_txs.find(ScopeKey{scope, context_id});
@@ -389,7 +390,7 @@ void V2PeerProtocolHandler::GetScopedTransactionsAndRoot(
             return;
         }
     }
-    if (scope == ReconScope::LIVE_MEMPOOL) {
+    if (scope == ReconScope::LIVE_MEMPOOL && include_mempool) {
         std::vector<CTransactionRef> mempool_txs;
         {
             LOCK(m_mempool.cs);
@@ -442,15 +443,17 @@ std::vector<CTransactionRef> V2PeerProtocolHandler::GetScopedTransactions(
 
 std::vector<CTransactionRef> V2PeerProtocolHandler::ResolveShortIds(
     ReconScope scope, const uint256 &context_id, uint64_t salt_k0,
-    uint64_t salt_k1, const std::vector<uint64_t> &short_ids) const {
+    uint64_t salt_k1, const std::vector<uint64_t> &short_ids,
+    bool include_mempool) const {
     if (short_ids.empty()) {
         return {};
     }
     if (salt_k0 == 0 && salt_k1 == 0) {
         std::tie(salt_k0, salt_k1) = DeriveReconSipHashKey(scope, context_id, 0);
     }
-    const std::vector<CTransactionRef> local_txs =
-        GetScopedTransactions(scope, context_id);
+    std::vector<CTransactionRef> local_txs;
+    GetScopedTransactionsAndRoot(scope, context_id, local_txs, nullptr,
+                                 include_mempool);
     std::unordered_map<uint64_t, CTransactionRef> by_sid;
     by_sid.reserve(local_txs.size());
     for (const auto &tx : local_txs) {
@@ -587,7 +590,7 @@ void V2PeerProtocolHandler::HandleGetShortTx(
             ++m_stats.getshorttx_received;
         }
         std::vector<CTransactionRef> resolved{
-            m_relay_epochs->ResolveRelayShortIds(req.context_id,
+            m_relay_epochs->ResolveRelayShortIds(pfrom.GetId(), req.context_id,
                                                  req.short_ids)};
         QueueShortTxReplies(pfrom, SplitShortTxReply(
                                       req.scope, req.context_id, std::move(resolved)));
@@ -613,7 +616,8 @@ void V2PeerProtocolHandler::HandleGetShortTx(
     }
 
     std::vector<CTransactionRef> resolved = ResolveShortIds(
-        scope, req.context_id, req.salt_k0, req.salt_k1, req.short_ids);
+        scope, req.context_id, req.salt_k0, req.salt_k1, req.short_ids,
+        /*include_mempool=*/false);
     QueueShortTxReplies(pfrom, SplitShortTxReply(
                                   req.scope, req.context_id, std::move(resolved)));
 }

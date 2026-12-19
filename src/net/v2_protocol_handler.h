@@ -192,7 +192,7 @@ public:
     virtual uint64_t RelayShortIdMask() const = 0;
     /** The mempool transactions with these short ids in this epoch */
     virtual std::vector<CTransactionRef>
-    ResolveRelayShortIds(const uint256 &context_id,
+    ResolveRelayShortIds(NodeId peer_id, const uint256 &context_id,
                          const std::vector<uint64_t> &short_ids) const = 0;
     /** Whether we have a transaction with this short id in this epoch */
     virtual bool HaveRelayShortId(const uint256 &context_id,
@@ -358,7 +358,8 @@ public:
     std::vector<CTransactionRef>
     ResolveShortIds(ReconScope scope, const uint256 &context_id,
                     uint64_t salt_k0, uint64_t salt_k1,
-                    const std::vector<uint64_t> &short_ids) const
+                    const std::vector<uint64_t> &short_ids,
+                    bool include_mempool = true) const
         EXCLUSIVE_LOCKS_REQUIRED(!m_mutex);
 
     /**
@@ -449,7 +450,8 @@ private:
     void GetScopedTransactionsAndRoot(ReconScope scope,
                                       const uint256 &context_id,
                                       std::vector<CTransactionRef> &out_txs,
-                                      uint256 *out_root) const
+                                      uint256 *out_root,
+                                      bool include_mempool = true) const
         EXCLUSIVE_LOCKS_REQUIRED(!m_mutex);
     bool SendRawPayloadToPeerLocked(NodeId peer_id, const char *msg_type,
                                     Span<const uint8_t> payload)
