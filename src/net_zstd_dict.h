@@ -11,6 +11,7 @@
 #include <zstd.h>
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -138,9 +139,14 @@ public:
         }
     }
 
-    /** Convenience overload collecting all output in `out` */
-    void DecompressFrame(Span<const uint8_t> in, std::vector<uint8_t> &out) {
-        DecompressFrame(in, [&out](Span<const uint8_t> chunk) {
+    /** Append decoded bytes, stopping if this frame exceeds its limit. */
+    void DecompressFrame(Span<const uint8_t> in, std::vector<uint8_t> &out,
+                         uint64_t limit = std::numeric_limits<uint64_t>::max()) {
+        DecompressFrame(in, [&](Span<const uint8_t> chunk) {
+            if (chunk.size() > limit) {
+                throw std::runtime_error("decompressed message too large");
+            }
+            limit -= chunk.size();
             out.insert(out.end(), chunk.begin(), chunk.end());
         });
     }
