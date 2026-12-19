@@ -141,8 +141,7 @@ struct HTTPRequestImpl {
     BeastResponse beast_res;
     CService peer_address;
     bool is_tls{false};
-    //! Whether the TCP peer is a -trustedproxy (X-Forwarded-Proto believed)
-    bool tcp_peer_trusted{false};
+    bool client_tls{false};
     std::string client_cert_fingerprint_hex;
     uint64_t max_body_size{0};
     //! Delivers the finished response to the connection that owns the
@@ -727,6 +726,9 @@ struct HTTPConnectionInfo {
     std::string alpn;
 };
 
+static bool ClientUsedTLS(const BeastRequest &req,
+                          const HTTPConnectionInfo &conn);
+
 /**
  * Route a parsed request (the logic of the former libevent http_request_cb)
  * and wait for its reply.
@@ -748,7 +750,7 @@ DispatchRequest(BeastRequest &&beast_req, const HTTPConnectionInfo &conn) {
     impl->beast_req = std::move(beast_req);
     impl->peer_address = conn.peer;
     impl->is_tls = conn.is_tls;
-    impl->tcp_peer_trusted = conn.tcp_peer_trusted;
+    impl->client_tls = ClientUsedTLS(impl->beast_req, conn);
     impl->client_cert_fingerprint_hex = conn.client_cert_fingerprint_hex;
     impl->max_body_size = g_max_body_size;
     impl->send_reply_fn = [slot, executor](BeastResponse &&res) {
@@ -1858,6 +1860,15 @@ static asio::awaitable<void> ServeHTTP(Stream &stream,
         auto [hdr_ec, hdr_n] = co_await http::async_read_header(
             stream, buffer, parser, asio::as_tuple(asio::use_awaitable));
         if (hdr_ec) {
+            if (hdr_ec == http::error::body_limit) {
+                // A declared length can exceed the body limit before any
+                // bytes arrive. Use the same response as for a chunked body.
+                BeastResponse res{MakeSimpleResponse(
+                    413 /* Payload Too Large */, parser.get().version())};
+                res.keep_alive(false);
+                co_await WriteResponse(stream, res);
+                co_return;
+            }
             if (hdr_ec == http::error::end_of_stream ||
                 hdr_ec == asio::error::eof || hdr_ec == beast::error::timeout ||
                 hdr_ec == asio::error::operation_aborted ||
@@ -4134,29 +4145,7 @@ bool HTTPRequest::IsTLS() const {
 }
 
 std::string HTTPRequest::GetScheme() const {
-    if (!m_impl) {
-        return "http";
-    }
-    if (m_impl->is_tls) {
-        return "https";
-    }
-    if (m_impl->tcp_peer_trusted) {
-        // The right-most value is the one the nearest proxy added.
-        const auto [first, last] =
-            m_impl->beast_req.equal_range("X-Forwarded-Proto");
-        std::string_view proto;
-        for (auto f = first; f != last; ++f) {
-            proto = f->value();
-        }
-        if (const size_t comma{proto.rfind(',')};
-            comma != std::string_view::npos) {
-            proto = proto.substr(comma + 1);
-        }
-        if (beast::iequals(util::TrimStringView(proto), "https")) {
-            return "https";
-        }
-    }
-    return "http";
+    return m_impl && m_impl->client_tls ? "https" : "http";
 }
 
 std::string HTTPRequest::GetClientCertFingerprint() const {
