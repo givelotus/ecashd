@@ -122,6 +122,8 @@ private:
     //! Encoded frames not yet written
     mutable std::vector<uint8_t> m_tx GUARDED_BY(m_mutex);
     mutable size_t m_tx_offset GUARDED_BY(m_mutex){0};
+    mutable uint64_t m_tx_written GUARDED_BY(m_mutex){0};
+    mutable uint64_t m_pong_end GUARDED_BY(m_mutex){0};
     //! Wire bytes not yet decoded
     mutable std::vector<uint8_t> m_rx_wire GUARDED_BY(m_mutex);
     //! Decoded P2P bytes not yet returned by Recv()
