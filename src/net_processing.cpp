@@ -92,6 +92,8 @@
 static constexpr auto UNCONDITIONAL_RELAY_DELAY = 2min;
 /** Most transactions the admission thread takes into one staged batch. */
 static constexpr size_t TX_ADMISSION_MAX_BATCH{256};
+// A relay offer follows verack, so allow time for its reply.
+static constexpr auto TXRELAY_FEATURES_WAIT{2s};
 /** How long the idle admission thread waits before checking for shutdown. */
 static constexpr auto TX_ADMISSION_IDLE_WAIT{100ms};
 static constexpr auto MAX_BLOCK_SYNC_DEFERRAL{1s};
@@ -417,6 +419,7 @@ struct Peer {
      * sendinvshort that we also support: we may use them towards it.
      */
     std::atomic<uint64_t> m_txrelay_features{0};
+    std::atomic<std::chrono::microseconds> m_txrelay_features_wait_until{0us};
     /** Whether the Snowstorm host has been told about this peer */
     std::atomic<bool> m_snowstorm_announced{false};
     /** What this peer last said in ssstate */
@@ -6929,6 +6932,8 @@ void PeerManagerImpl::ProcessMessage(
         if (OurTxRelayFeatures() != 0 && peer->GetTxRelay() &&
             !pfrom.IsBlockOnlyConn() &&
             (peer->m_their_services & NODE_TXRELAY_SHORTIDS)) {
+            peer->m_txrelay_features_wait_until =
+                RelayTickNow() + TXRELAY_FEATURES_WAIT;
             MakeAndPushMessage(pfrom, NetMsgType::SENDINVSHORT,
                                txrelay::SENDINVSHORT_VERSION,
                                OurTxRelayFeatures());
@@ -7164,6 +7169,7 @@ void PeerManagerImpl::ProcessMessage(
             peer->GetTxRelay() && !pfrom.IsBlockOnlyConn()
                 ? flags & OurTxRelayFeatures()
                 : 0;
+        peer->m_txrelay_features_wait_until = 0us;
         MaybeAnnounceSnowstormPeer(pfrom, *peer);
         LogEvent(BCLog::NET, "peer_sendinvshort_received",
                  "sendinvshort version={version} flags={flags} peer={peer_id}")
@@ -11138,7 +11144,9 @@ bool PeerManagerImpl::SendMessages(const Config &config, CNode *pto) {
                 tx_relay->m_next_tx_tick =
                     NextRelayTick(tick_now, m_opts.txrelay_tick);
             }
-            const bool fSendTrickle = tick_now >= tx_relay->m_next_tx_tick;
+            const auto features_wait{peer->m_txrelay_features_wait_until.load()};
+            const bool fSendTrickle = tick_now >= tx_relay->m_next_tx_tick &&
+                                      tick_now >= features_wait;
             if (fSendTrickle) {
                 tx_relay->m_next_tx_tick =
                     NextRelayTick(tick_now, m_opts.txrelay_tick);
