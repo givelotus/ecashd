@@ -52,6 +52,9 @@ public:
     /** Append a Close frame (once) */
     void EncodeClose(uint16_t code, std::vector<uint8_t> &out);
 
+    bool PongOwed() const { return m_pong_owed && !m_close_sent; }
+    void EncodePong(std::vector<uint8_t> &out);
+
     struct DecodeResult {
         //! Wire bytes consumed from the input
         size_t consumed{0};
@@ -61,7 +64,9 @@ public:
 
     /**
      * Decode complete frames from `in`. P2P bytes are appended to `plain`,
-     * frames to send back (pong, close reply) to `reply`.
+     * a close reply to `reply`. A ping replaces the previously owed pong.
+     * A complete frame can remain in `in` when one message's worth of
+     * decoded bytes is ready.
      */
     DecodeResult Decode(Span<const uint8_t> in, std::vector<uint8_t> &plain,
                         std::vector<uint8_t> &reply);
@@ -96,6 +101,8 @@ private:
     bool m_message_independent{false};
     bool m_peer_closed{false};
     bool m_close_sent{false};
+    std::vector<uint8_t> m_pong;
+    bool m_pong_owed{false};
     uint64_t m_wire_sent{0};
     uint64_t m_wire_recv{0};
     uint64_t m_independent_recv{0};
