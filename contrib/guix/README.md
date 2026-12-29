@@ -57,7 +57,7 @@ and examples](#common-guix-build-invocation-patterns-and-examples) section below
 before starting a build. For a full list of customization options, see the
 [recognized environment variables][env-vars-list] section.*
 
-To build Lotusd reproducibly with the local RPC wallet, provide the prebuilt
+To build Bitcoin ABC reproducibly with the browser wallet, provide the prebuilt
 Node PWA tarball and its SHA-256 checksum. The TeamCity wrapper packages the
 exact source revision in `contrib/teamcity/node-pwa-revision`, or accepts a
 checksum-verified bundle produced by a preceding packaging job. Keep the
