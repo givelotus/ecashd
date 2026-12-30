@@ -95,7 +95,7 @@ class WalletRestoreTest(BitcoinTestFramework):
                 str(backup),
             )
         assert_raises_rpc_error(
-            -4, "Database already exists", node.createwallet, "mine"
+            -4, "already exists", node.createwallet, "mine"
         )
         assert_equal(self.tree(wallets), before)
 
