@@ -15,6 +15,9 @@ from test_framework.util import assert_equal
 SAMPLE_SIZE = 37
 #: The smallest network where every node can have that many.
 MESH_SIZE = SAMPLE_SIZE + 1
+#: The test runner's job slots a test of a whole mesh takes (`job_slots`):
+#: 38 or 39 nodes take some 4.2 GiB, an ordinary test about 0.5 GiB or less.
+MESH_JOB_SLOTS = 8
 #: For each node of a mesh of MESH_SIZE nodes on one machine, which at ordinary
 #: settings needs more memory and threads than a test should take.
 MESH_ARGS = [
