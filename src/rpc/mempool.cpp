@@ -1723,6 +1723,9 @@ static RPCHelpMan submitrawtxbatch() {
         "Phase 2 commits all validated transactions to the mempool under the "
         "same cs_main lock acquisition, refreshes the RCU snapshot, and "
         "broadcasts them.\n"
+        "If this takes the mempool over its limit, it is trimmed. "
+        "Transactions of the batch that it evicts are reported as \"mempool "
+        "full\", and the others stay and are broadcast.\n"
         "\nThe node announces transactions it originated to all of its "
         "peers at the next relay tick, without delay, so peers can tell "
         "which node they came from. For privacy, submit each transaction to "
@@ -1852,6 +1855,8 @@ static RPCHelpMan submitrawtxbatch() {
             const auto &fee_ctrl =
                 lotus::v2::GetGlobalFeeHysteresisController();
 
+            // The whole batch, unless trimming the mempool evicted some of it.
+            std::vector<CTransactionRef> accepted;
             const PackageMempoolAcceptResult package_result = [&] {
                 LOCK2(::cs_main, mempool.cs);
                 CTxMemPool::ScopedSnapshotDefer snap_defer(mempool);
@@ -1861,11 +1866,16 @@ static RPCHelpMan submitrawtxbatch() {
                                       max_raw_tx_fee_rate,
                                       &precomputed_batch);
 
-                if (res.m_state.IsValid() &&
-                    res.m_tx_results.size() == txns.size()) {
-                    for (const auto &tx : txns) {
+                for (const auto &tx : txns) {
+                    const auto it = res.m_tx_results.find(tx->GetId());
+                    if (it != res.m_tx_results.end() &&
+                        it->second.m_result_type ==
+                            MempoolAcceptResult::ResultType::VALID) {
                         mempool.AddUnbroadcastTx(tx->GetId());
+                        accepted.push_back(tx);
                     }
+                }
+                if (!accepted.empty()) {
                     const auto cur_snap =
                         node::GetGlobalSnapshotPublisher().Load();
                     if (!cur_snap || !cur_snap->chain_valid ||
@@ -1958,14 +1968,14 @@ static RPCHelpMan submitrawtxbatch() {
                 results_arr.push_back(std::move(result_inner));
             }
 
-            if (all_allowed) {
+            if (!accepted.empty()) {
                 if (node.validation_signals) {
                     node.validation_signals->SyncWithValidationInterfaceQueue();
                 }
                 // Locally originated batches use the ordinary first-hop
                 // trickle; SendMessages may still coalesce the eventual relay.
                 if (node.peerman) {
-                    node.peerman->RelayTransactionBatch(txns,
+                    node.peerman->RelayTransactionBatch(accepted,
                                                         /*is_local=*/true);
                 }
             }

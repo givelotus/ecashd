@@ -2401,8 +2401,8 @@ PackageMempoolAcceptResult MemPoolAccept::AcceptRawTxBatch(
                                               std::move(results));
         }
 
-        // No size trimming or script execution can partially accept a batch:
-        // both were completed under the same chain/pool locks above.
+        // No script execution can partially accept a batch: it was completed
+        // under the same chain/pool locks above.
         std::vector<CTxMemPool::txiter> batch_iters(workspaces.size());
         std::vector<CTxMemPool::txiter> parent_iters;
         for (size_t idx = 0; idx < workspaces.size(); ++idx) {
@@ -2416,17 +2416,30 @@ PackageMempoolAcceptResult MemPoolAccept::AcceptRawTxBatch(
             const bool inserted = Finalize(args, ws, &deferred_notifications,
                                            parent_iters, &batch_iters[idx]);
             assert(inserted);
-            const TxId &id = ws.m_ptx->GetId();
-            results.emplace(id, MempoolAcceptResult::Success(ws.m_vsize, ws.m_base_fees,
-                CFeeRate(ws.m_modified_fees, static_cast<uint32_t>(ws.m_vsize)), {id}));
         }
-        assert(m_pool.DynamicMemoryUsage() <=
-               static_cast<size_t>(m_pool.m_opts.max_size_bytes));
-    } // release m_pool.cs before dispatching ValidationInterface notifications
 
-    if (m_pool.m_opts.signals && !deferred_notifications.empty()) {
-        m_pool.m_opts.signals->TransactionsAddedToMempoolBatch(
-            std::move(deferred_notifications), args.m_accept_time);
+        // Before LimitSize, which reports what it removes.
+        if (m_pool.m_opts.signals && !deferred_notifications.empty()) {
+            m_pool.m_opts.signals->TransactionsAddedToMempoolBatch(
+                std::move(deferred_notifications), args.m_accept_time);
+        }
+
+        // The capacity check above is an estimate: make sure we haven't
+        // exceeded max mempool size, as after a package. This may evict
+        // transactions of the batch.
+        m_pool.LimitSize(m_active_chainstate.CoinsTip());
+
+        for (Workspace &ws : workspaces) {
+            const TxId &id = ws.m_ptx->GetId();
+            if (m_pool.exists(id)) {
+                results.emplace(id, MempoolAcceptResult::Success(ws.m_vsize, ws.m_base_fees,
+                    CFeeRate(ws.m_modified_fees, static_cast<uint32_t>(ws.m_vsize)), {id}));
+                continue;
+            }
+            package_state.Invalid(PackageValidationResult::PCKG_TX, "transaction failed");
+            ws.m_state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "mempool full");
+            results.emplace(id, MempoolAcceptResult::Failure(ws.m_state));
+        }
     }
 
     return PackageMempoolAcceptResult(package_state, std::move(results));
