@@ -603,6 +603,20 @@ bool BerkeleyDatabase::Rewrite(const char *pszSkip) {
     }
 }
 
+/**
+ * Remove an environment's log files, and their folder if nothing else is in it.
+ * A wallet named "database" is kept in the same folder.
+ */
+static void RemoveLogFolder(const fs::path &folder) {
+    std::error_code ec;
+    for (const auto &entry : fs::directory_iterator(folder, ec)) {
+        if (entry.path().filename().string().rfind("log.", 0) == 0) {
+            fs::remove(entry.path(), ec);
+        }
+    }
+    fs::remove(folder, ec);
+}
+
 void BerkeleyEnvironment::Flush(bool fShutdown) {
     int64_t nStart = GetTimeMillis();
     // Flush log data to the actual data file on all files that are not in use
@@ -657,7 +671,7 @@ void BerkeleyEnvironment::Flush(bool fShutdown) {
                 dbenv->log_archive(&listp, DB_ARCH_REMOVE);
                 Close();
                 if (!fMockDb) {
-                    fs::remove_all(fs::PathFromString(strPath) / "database");
+                    RemoveLogFolder(fs::PathFromString(strPath) / "database");
                 }
             }
         }
