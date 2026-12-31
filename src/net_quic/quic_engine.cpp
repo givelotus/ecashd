@@ -38,6 +38,7 @@
 #include <future>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <poll.h>
 #include <sys/socket.h>
 #include <thread>
@@ -1161,7 +1162,7 @@ private:
 
     void RefillResetBucket() {
         const auto now{std::chrono::steady_clock::now()};
-        if (now - m_reset_refill >= 1s) {
+        if (!m_reset_refill || now - *m_reset_refill >= 1s) {
             m_reset_refill = now;
             m_reset_tokens = m_opts.stateless_reset_rate;
         }
@@ -1538,7 +1539,7 @@ private:
     std::array<std::array<uint8_t, SECRET_LEN>, 2> m_token_secret;
     std::chrono::steady_clock::time_point m_next_rotation;
     uint32_t m_reset_tokens{0};
-    std::chrono::steady_clock::time_point m_reset_refill{};
+    std::optional<std::chrono::steady_clock::time_point> m_reset_refill{};
     tls::SslCtxPtr m_server_ctx;
     uint64_t m_certificate_generation{0};
     tls::SslCtxPtr m_client_ctx;

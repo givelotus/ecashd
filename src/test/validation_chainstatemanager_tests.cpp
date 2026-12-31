@@ -15,11 +15,13 @@
 #include <rpc/blockchain.h>
 #include <sync.h>
 #include <test/util/chainstate.h>
+#include <test/util/logging.h>
 #include <test/util/random.h>
 #include <test/util/setup_common.h>
 #include <test/util/validation.h>
 #include <timedata.h>
 #include <util/result.h>
+#include <util/time.h>
 #include <util/vector.h>
 #include <validation.h>
 #include <validationinterface.h>
@@ -37,6 +39,35 @@ using node::SnapshotMetadata;
 using util::ToString;
 
 BOOST_FIXTURE_TEST_SUITE(validation_chainstatemanager_tests, TestingSetup)
+
+struct MainnetSetup : public TestingSetup {
+    MainnetSetup() : TestingSetup(ChainType::MAIN) {}
+};
+
+// The steady clock can start at boot. A machine just started, here 1 ms ago,
+// must report header progress at once, then at most every 250 ms.
+BOOST_FIXTURE_TEST_CASE(first_header_progress_after_boot_is_reported,
+                        MainnetSetup) {
+    const auto progress_is_reported = [&](std::chrono::milliseconds uptime) {
+        MockableSteadyClock::SetMockTime(uptime);
+        bool reported{false};
+        {
+            DebugLogHelper log("Pre-synchronizing blockheaders",
+                               [&](const std::string *line) {
+                                   reported |= line != nullptr;
+                                   return false;
+                               });
+            m_node.chainman->ReportHeadersPresync(arith_uint256{1},
+                                                  /*height=*/1,
+                                                  /*timestamp=*/1);
+        }
+        MockableSteadyClock::ClearMockTime();
+        return reported;
+    };
+    BOOST_CHECK(progress_is_reported(1ms));
+    BOOST_CHECK(!progress_is_reported(250ms));
+    BOOST_CHECK(progress_is_reported(251ms));
+}
 
 // A chainstate switch must replace the last immutable RPC generation even
 // though the ChainstateManager object's address remains unchanged.
