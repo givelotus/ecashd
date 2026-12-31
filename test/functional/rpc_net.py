@@ -92,17 +92,14 @@ class NetTest(BitcoinTestFramework):
         # values.
         wallet = MiniWallet(self.nodes[0])
         self.generate(wallet, 1)
-        # Make a transaction so we can see it in the getpeerinfo results
-        wallet.send_self_transfer(from_node=self.nodes[0])
-        # Advance the frozen relay clock so the privacy-preserving inventory
-        # timer can announce this transaction before the next synchronization.
+        # Move the clocks before there is a transaction: node 0 announces it at
+        # the next relay tick, which does not wait for the mocked clock.
         first_block_time = time_now
         time_now += 60
-        # The receiving node's clock moves first: node 0 announces the
-        # transaction as soon as its own clock moves, and node 1 must record
-        # it at the new time.
         for node in reversed(self.nodes):
             node.setmocktime(time_now)
+        # Make a transaction so we can see it in the getpeerinfo results
+        wallet.send_self_transfer(from_node=self.nodes[0])
         self.sync_mempools()
         tip = self.generate(self.nodes[1], 1)[0]
 

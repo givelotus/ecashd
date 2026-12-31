@@ -426,9 +426,7 @@ BOOST_AUTO_TEST_CASE(test_userAgent) {
     gArgs.ForceSetMultiArg("-uacomment", {uacomment});
 
     const std::string versionMessage =
-        "/Bitcoin ABC:" + ToString(CLIENT_VERSION_MAJOR) + "." +
-        ToString(CLIENT_VERSION_MINOR) + "." +
-        ToString(CLIENT_VERSION_REVISION) + "(EB8.0; " + uacomment + ")/";
+        "/Bitcoin ABC:" CLIENT_VERSION_STR "(EB8.0; " + uacomment + ")/";
 
     BOOST_CHECK_EQUAL(userAgent(config), versionMessage);
 }

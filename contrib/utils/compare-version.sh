@@ -27,6 +27,6 @@ get_current_version() {
   BUILD_DIR="${BUILD_DIR}" "${TOPLEVEL}"/contrib/devtools/build_cmake.sh --no-build
   pushd "${BUILD_DIR}"
   # shellcheck disable=SC2034
-  CURRENT_VERSION="$(ninja print-version | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$')"
+  CURRENT_VERSION="$(ninja print-version | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$')"
   popd
 }

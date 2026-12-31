@@ -15,14 +15,25 @@
 
 // Check that required client information is defined
 #if !defined(CLIENT_VERSION_MAJOR) || !defined(CLIENT_VERSION_MINOR) ||        \
-    !defined(CLIENT_VERSION_REVISION) || !defined(COPYRIGHT_YEAR) ||           \
-    !defined(CLIENT_VERSION_IS_RELEASE)
+    !defined(CLIENT_VERSION_REVISION) || !defined(CLIENT_VERSION_BUILD) ||     \
+    !defined(COPYRIGHT_YEAR) || !defined(CLIENT_VERSION_IS_RELEASE)
 #error Client version information missing: version is not defined by bitcoin-config.h nor defined any other way
 #endif
 
 //! Copyright string used in Windows .rc files
 #define COPYRIGHT_STR                                                          \
     "2009-" STRINGIZE(COPYRIGHT_YEAR) " " COPYRIGHT_HOLDERS_FINAL
+
+//! The version as text. The fourth number is only shown when there is one.
+#define CLIENT_VERSION_BASE_STR                                                \
+    STRINGIZE(CLIENT_VERSION_MAJOR)                                            \
+    "." STRINGIZE(CLIENT_VERSION_MINOR) "." STRINGIZE(CLIENT_VERSION_REVISION)
+#if CLIENT_VERSION_BUILD
+#define CLIENT_VERSION_STR                                                     \
+    CLIENT_VERSION_BASE_STR "." STRINGIZE(CLIENT_VERSION_BUILD)
+#else
+#define CLIENT_VERSION_STR CLIENT_VERSION_BASE_STR
+#endif
 
 /**
  * bitcoind-res.rc includes this file, but it cannot cope with real c++ code.
@@ -37,7 +48,8 @@
 
 static constexpr int CLIENT_VERSION = 1000000 * CLIENT_VERSION_MAJOR +
                                       10000 * CLIENT_VERSION_MINOR +
-                                      100 * CLIENT_VERSION_REVISION;
+                                      100 * CLIENT_VERSION_REVISION +
+                                      CLIENT_VERSION_BUILD;
 
 extern const std::string CLIENT_NAME;
 extern const std::string CLIENT_BUILD;

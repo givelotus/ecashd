@@ -13,6 +13,11 @@ include(CheckCXXSourceCompiles)
 set(CLIENT_VERSION_MAJOR ${${CMAKE_PROJECT_NAME}_VERSION_MAJOR})
 set(CLIENT_VERSION_MINOR ${${CMAKE_PROJECT_NAME}_VERSION_MINOR})
 set(CLIENT_VERSION_REVISION ${${CMAKE_PROJECT_NAME}_VERSION_PATCH})
+# The fourth number is optional, and empty when the project version has three.
+set(CLIENT_VERSION_BUILD ${${CMAKE_PROJECT_NAME}_VERSION_TWEAK})
+if(NOT CLIENT_VERSION_BUILD)
+	set(CLIENT_VERSION_BUILD 0)
+endif()
 
 option(CLIENT_VERSION_IS_RELEASE "Build a release version" OFF)
 

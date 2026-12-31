@@ -1,10 +1,37 @@
-# Bitcoin ABC 0.34.6 Release Notes
+# eCashd 0.34.6.1 Release Notes
 
-Bitcoin ABC version 0.34.6 is now available from:
+eCashd 0.34.6.1 is available from:
 
-  <https://download.bitcoinabc.org/0.34.6/>
+  <https://github.com/givelotus/ecashd/releases/tag/ecashd-v0.34.6.1>
 
-This release includes the following features and fixes:
+The fourth number is eCashd's own. This release is still based on Bitcoin ABC
+0.34.6, and has nothing to do with Bitcoin ABC's 0.34.7.
+
+Changes since 0.34.6
+--------------------
+
+- A crash is fixed: in rare cases a node whose mempool was full could stop
+  itself. Everybody running 0.34.6 should update.
+- The browser wallet is included. 0.34.6 was built without it, so `/wallet/`
+  answered that it was not available. `-gui` opens it.
+- Restoring a wallet never deletes a wallet that was there before. Restoring to
+  a name that was in use could do that.
+- The node uses less memory for each peer: 205 MB instead of 658 MB in a test
+  with 125 peers.
+- `submitrawtxbatch` reports a transaction that does not fit in the mempool as
+  "mempool full", and broadcasts the others.
+- A peer may fetch a mempool transaction before the node has announced it to
+  that peer. A peer that asks before its first announcements are due gets
+  "not found".
+- A node that starts right after the machine has booted no longer holds back
+  work it should do at once.
+
+Going back to 0.34.6 after running this version needs `-reindex`. As with every
+change of version, the older version does not open the newer block index.
+
+Changes in 0.34.6
+-----------------
+
  - macOS builds require macOS 13.3 or later.
  - `importdescriptors` now rejects a `range` ending at 2147483647 (2^31-1), as
    the wallet cannot store it. The same applies to imports without a `range`

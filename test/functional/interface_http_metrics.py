@@ -84,15 +84,13 @@ class HTTPMetricsTest(BitcoinTestFramework):
             }
         )
         assert 'role="edge \\"a\\\\b\\""' in samples.text
-        version = node.getnetworkinfo()["version"]
+        # As in the user agent: /Bitcoin ABC:<version>(...)/
+        version = node.getnetworkinfo()["subversion"].split(":")[1].split("(")[0]
         info = samples.series(m("build_info"))
         assert_equal(len(info), 1)
         labels, value = info[0]
         assert_equal(value, 1)
-        assert_equal(
-            labels["version"],
-            f"{version // 1000000}.{version // 10000 % 100}.{version // 100 % 100}",
-        )
+        assert_equal(labels["version"], version)
         assert "commit" in labels
 
         self.log.info("Peers: node1 over WebSocket, node1 over TCP")

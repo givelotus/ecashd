@@ -33,9 +33,7 @@ const std::string CLIENT_NAME("Bitcoin ABC");
 #define BUILD_DESC BUILD_GIT_TAG
 #define BUILD_SUFFIX ""
 #else
-#define BUILD_DESC                                                             \
-    "v" STRINGIZE(CLIENT_VERSION_MAJOR) "." STRINGIZE(                         \
-        CLIENT_VERSION_MINOR) "." STRINGIZE(CLIENT_VERSION_REVISION)
+#define BUILD_DESC "v" CLIENT_VERSION_STR
 #ifdef BUILD_GIT_COMMIT
 #define BUILD_SUFFIX "-" BUILD_GIT_COMMIT
 #elif defined(GIT_COMMIT_ID)
