@@ -88,8 +88,8 @@
 #include <utility>
 
 /**
- * How long a transaction has to be in the mempool before it can
- * unconditionally be relayed.
+ * How long an avalanche proof has to be known before it can unconditionally
+ * be relayed.
  */
 static constexpr auto UNCONDITIONAL_RELAY_DELAY = 2min;
 /** Most transactions the admission thread takes into one staged batch. */
@@ -254,11 +254,9 @@ static constexpr auto AVG_LOCAL_ADDRESS_BROADCAST_INTERVAL{24h};
 static constexpr auto AVG_ADDRESS_BROADCAST_INTERVAL{30s};
 /** Delay between rotating the peers we relay a particular address to */
 static constexpr auto ROTATE_ADDR_RELAY_DEST_INTERVAL{24h};
-// INVENTORY_MAX_RECENT_RELAY no longer covers UNCONDITIONAL_RELAY_DELAY at
-// the (configurable) maximum announcement rate: at sustained rates above
-// INVENTORY_MAX_RECENT_RELAY / UNCONDITIONAL_RELAY_DELAY per peer, a
-// getdata arriving long after the announcement may get NOTFOUND. Peers that
-// negotiate short-id announcements fetch through getshorttx instead.
+
+/** The number of most recently announced proofs a peer can request. */
+static constexpr unsigned int PROOF_INVENTORY_MAX_RECENT_RELAY = 3500;
 
 /**
  * Average delay between feefilter broadcasts
@@ -461,11 +459,6 @@ struct Peer {
             m_bloom_filter PT_GUARDED_BY(m_bloom_filter_mutex)
                 GUARDED_BY(m_bloom_filter_mutex){nullptr};
 
-        /** A rolling bloom filter of all announced tx CInvs to this peer. */
-        CRollingBloomFilter m_recently_announced_invs GUARDED_BY(
-            NetEventsInterface::g_msgproc_mutex){INVENTORY_MAX_RECENT_RELAY,
-                                                 0.000001};
-
         mutable RecursiveMutex m_tx_inventory_mutex;
         /**
          * A filter of all the txids that the peer has announced to us or we
@@ -485,8 +478,6 @@ struct Peer {
          * See BIP35.
          */
         bool m_send_mempool GUARDED_BY(m_tx_inventory_mutex){false};
-        /** The last time a BIP35 `mempool` request was serviced. */
-        std::atomic<std::chrono::seconds> m_last_mempool_req{0s};
         /**
          * Whether transactions may be queued for announcement to this peer.
          * Set by the first SendMessages after the version handshake, so
@@ -500,6 +491,13 @@ struct Peer {
          */
         std::chrono::microseconds
             m_next_tx_tick GUARDED_BY(m_tx_inventory_mutex){0};
+        /**
+         * The mempool sequence num at which we sent the last `inv` message to
+         * this peer. Can relay txs with lower sequence numbers than this (see
+         * CTxMempool::info_for_relay).
+         */
+        uint64_t m_last_inv_sequence
+            GUARDED_BY(NetEventsInterface::g_msgproc_mutex){1};
 
         /**
          * Minimum fee rate with which to filter transaction announcements to
@@ -542,6 +540,8 @@ struct Peer {
             GUARDED_BY(m_proof_inventory_mutex){10000, 0.000001};
         /**
          * A rolling bloom filter of all announced Proofs CInvs to this peer.
+         * Allocated when the first proof is announced to the peer, so peers
+         * that are never sent a proof do not pay for it.
          */
         std::unique_ptr<CRollingBloomFilter> m_recently_announced_proofs
             GUARDED_BY(NetEventsInterface::g_msgproc_mutex);
@@ -551,7 +551,7 @@ struct Peer {
             if (!m_recently_announced_proofs) {
                 m_recently_announced_proofs =
                     std::make_unique<CRollingBloomFilter>(
-                        INVENTORY_MAX_RECENT_RELAY, 0.000001);
+                        PROOF_INVENTORY_MAX_RECENT_RELAY, 0.000001);
             }
             m_recently_announced_proofs->insert(proofid);
         }
@@ -1908,9 +1908,7 @@ private:
      * Determine whether or not a peer can request a transaction, and return it
      * (or nullptr if not found or not allowed).
      */
-    CTransactionRef FindTxForGetData(const Peer &peer, const TxId &txid,
-                                     const std::chrono::seconds mempool_req,
-                                     const std::chrono::seconds now)
+    CTransactionRef FindTxForGetData(const Peer &peer, const TxId &txid)
         LOCKS_EXCLUDED(cs_main)
             EXCLUSIVE_LOCKS_REQUIRED(!m_most_recent_block_mutex,
                                      NetEventsInterface::g_msgproc_mutex);
@@ -4000,18 +3998,6 @@ uint64_t PeerManagerImpl::ShortIdFor(const Peer &peer, const TxId &txid,
 }
 
 
-// The mempool part of getdata eligibility, shared by full and short IDs.
-static bool CanFetchMempoolTx(const Peer::TxRelay &relay, const TxId &txid,
-                              const TxMempoolInfo &txinfo,
-                              std::chrono::seconds mempool_req,
-                              std::chrono::seconds now)
-    EXCLUSIVE_LOCKS_REQUIRED(NetEventsInterface::g_msgproc_mutex) {
-    return txinfo.tx &&
-           ((mempool_req.count() && txinfo.m_time <= mempool_req) ||
-            txinfo.m_time <= now - UNCONDITIONAL_RELAY_DELAY ||
-            relay.m_recently_announced_invs.contains(txid));
-}
-
 std::vector<CTransactionRef> PeerManagerImpl::ResolveRelayShortIds(
     NodeId peer_id, const uint256 &context_id,
     const std::vector<uint64_t> &short_ids) const {
@@ -4021,8 +4007,6 @@ std::vector<CTransactionRef> PeerManagerImpl::ResolveRelayShortIds(
     if (!relay) {
         return {};
     }
-    const auto mempool_req{relay->m_last_mempool_req.load()};
-    const auto now{GetTime<std::chrono::seconds>()};
     std::vector<TxId> txids;
     txids.reserve(short_ids.size());
     for (const uint64_t short_id : short_ids) {
@@ -4031,8 +4015,10 @@ std::vector<CTransactionRef> PeerManagerImpl::ResolveRelayShortIds(
     std::vector<CTransactionRef> txs;
     txs.reserve(txids.size());
     for (const TxId &txid : txids) {
-        auto txinfo{m_mempool.info(txid)};
-        if (CanFetchMempoolTx(*relay, txid, txinfo, mempool_req, now)) {
+        // Only what this peer could fetch by getdata (FindTxForGetData).
+        auto txinfo{
+            m_mempool.info_for_relay(txid, relay->m_last_inv_sequence)};
+        if (txinfo.tx) {
             txs.push_back(std::move(txinfo.tx));
         }
     }
@@ -4817,37 +4803,30 @@ void PeerManagerImpl::ProcessGetBlockData(const Config &config, CNode &pfrom,
     }
 }
 
-CTransactionRef
-PeerManagerImpl::FindTxForGetData(const Peer &peer, const TxId &txid,
-                                  const std::chrono::seconds mempool_req,
-                                  const std::chrono::seconds now) {
-    auto txinfo = m_mempool.info(txid);
-    if (CanFetchMempoolTx(*Assume(peer.GetTxRelay()), txid, txinfo,
-                         mempool_req, now)) {
+CTransactionRef PeerManagerImpl::FindTxForGetData(const Peer &peer,
+                                                  const TxId &txid) {
+    // If a tx was in the mempool prior to the last INV for this peer, permit
+    // the request.
+    auto txinfo = m_mempool.info_for_relay(
+        txid, Assume(peer.GetTxRelay())->m_last_inv_sequence);
+    if (txinfo.tx) {
         return std::move(txinfo.tx);
     }
 
-    {
-        LOCK(cs_main);
-
-        // Or it might be from the most recent block
-        {
-            LOCK(m_most_recent_block_mutex);
-            if (m_most_recent_block_txs == nullptr &&
-                m_most_recent_block != nullptr) {
-                auto most_recent_block_txs =
-                    std::make_unique<std::map<TxId, CTransactionRef>>();
-                for (const auto &tx : m_most_recent_block->vtx) {
-                    most_recent_block_txs->emplace(tx->GetId(), tx);
-                }
-                m_most_recent_block_txs = std::move(most_recent_block_txs);
-            }
-            if (m_most_recent_block_txs != nullptr) {
-                auto it = m_most_recent_block_txs->find(txid);
-                if (it != m_most_recent_block_txs->end()) {
-                    return it->second;
-                }
-            }
+    // Or it might be from the most recent block
+    LOCK(m_most_recent_block_mutex);
+    if (m_most_recent_block_txs == nullptr && m_most_recent_block != nullptr) {
+        auto most_recent_block_txs =
+            std::make_unique<std::map<TxId, CTransactionRef>>();
+        for (const auto &tx : m_most_recent_block->vtx) {
+            most_recent_block_txs->emplace(tx->GetId(), tx);
+        }
+        m_most_recent_block_txs = std::move(most_recent_block_txs);
+    }
+    if (m_most_recent_block_txs != nullptr) {
+        auto it = m_most_recent_block_txs->find(txid);
+        if (it != m_most_recent_block_txs->end()) {
+            return it->second;
         }
     }
 
@@ -4912,10 +4891,6 @@ void PeerManagerImpl::ProcessGetData(
     std::vector<CInv> vNotFound;
 
     const auto now{GetTime<std::chrono::seconds>()};
-    // Get last mempool request time
-    const auto mempool_req = tx_relay != nullptr
-                                 ? tx_relay->m_last_mempool_req.load()
-                                 : std::chrono::seconds::min();
 
     // Process as many TX or AVA_PROOF items from the front of the getdata
     // queue as possible, since they're common and it's efficient to batch
@@ -4961,39 +4936,10 @@ void PeerManagerImpl::ProcessGetData(
             }
 
             const TxId txid(inv.hash);
-            CTransactionRef tx = FindTxForGetData(peer, txid, mempool_req, now);
+            CTransactionRef tx = FindTxForGetData(peer, txid);
             if (tx) {
                 MakeAndPushMessage(pfrom, NetMsgType::TX, *tx);
                 m_mempool.RemoveUnbroadcastTx(txid);
-                // As we're going to send tx, make sure its unconfirmed parents
-                // are made requestable.
-                std::vector<TxId> parent_ids_to_add;
-                {
-                    LOCK(m_mempool.cs);
-                    auto tx_iter = m_mempool.GetIter(tx->GetId());
-                    if (tx_iter) {
-                        auto &pentry = *tx_iter;
-                        const CTxMemPoolEntry::Parents &parents =
-                            (*pentry)->GetMemPoolParentsConst();
-                        parent_ids_to_add.reserve(parents.size());
-                        for (const auto &parent : parents) {
-                            if (parent.get()->GetTime() >
-                                now - UNCONDITIONAL_RELAY_DELAY) {
-                                parent_ids_to_add.push_back(
-                                    parent.get()->GetTx().GetId());
-                            }
-                        }
-                    }
-                }
-                for (const TxId &parent_txid : parent_ids_to_add) {
-                    // Relaying a transaction with a recent but unconfirmed
-                    // parent.
-                    if (WITH_LOCK(tx_relay->m_tx_inventory_mutex,
-                                  return !tx_relay->m_tx_inventory_known_filter
-                                              .contains(parent_txid))) {
-                        tx_relay->m_recently_announced_invs.insert(parent_txid);
-                    }
-                }
             } else {
                 vNotFound.push_back(inv);
             }
@@ -11261,13 +11207,8 @@ bool PeerManagerImpl::SendMessages(const Config &config, CNode *pto) {
                         continue;
                     }
                     tx_relay->m_tx_inventory_known_filter.insert(txid);
-                    // Responses to MEMPOOL requests bypass the
-                    // m_recently_announced_invs filter.
                     addInvAndMaybeFlush(MSG_TX, txid);
                 }
-                tx_relay->m_last_mempool_req =
-                    std::chrono::duration_cast<std::chrono::seconds>(
-                        current_time);
             }
 
             // Determine transactions to relay
@@ -11370,7 +11311,6 @@ bool PeerManagerImpl::SendMessages(const Config &config, CNode *pto) {
                                 *txinfo.tx)) {
                             continue;
                         }
-                        tx_relay->m_recently_announced_invs.insert(txid);
                         vRelayTxs.emplace_back(txid, std::move(txinfo.tx));
                         ++nRelayedTransactions;
                         tx_relay->m_tx_inventory_known_filter.insert(txid);
@@ -11411,6 +11351,11 @@ bool PeerManagerImpl::SendMessages(const Config &config, CNode *pto) {
                             size_t(node::TxRelayKind::FULL), vRelayTxs.size());
                     }
                 }
+
+                // Ensure we'll respond to GETDATA requests for anything we've
+                // just announced
+                LOCK(m_mempool.cs);
+                tx_relay->m_last_inv_sequence = m_mempool.GetSequence();
             }
             if (!tx_relay->m_tx_inventory_to_send.Empty()) {
                 // Left over (rate cap, or not yet this peer's tick): come

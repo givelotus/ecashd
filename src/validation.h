@@ -410,6 +410,12 @@ void ComputeAdmissionChecks(const CTransaction &tx,
  *                                submit to mempool.
  * @param[in]  heightOverride     Override the block height of the transaction.
  *                                Used only upon reorg.
+ * @param[in]  entrySequenceOverride  The entry sequence used with
+ *                                bypass_limits (zero by default). Used only
+ *                                upon reorg, to keep the sequence of
+ *                                transactions that were in the mempool
+ *                                before it; a transaction from a disconnected
+ *                                block gets zero and may be fetched at once.
  * @param[in]  limits             Optional caller fee limits.
  * @param[in]  precomputed        Optional checks done outside the locks; used
  *                                only where they match (see
@@ -423,7 +429,8 @@ AcceptToMemoryPool(Chainstate &active_chainstate, const CTransactionRef &tx,
                    int64_t accept_time, bool bypass_limits,
                    bool test_accept = false, unsigned int heightOverride = 0,
                    const MempoolAdmissionLimits &limits = {},
-                   const PrecomputedAdmissionChecks *precomputed = nullptr)
+                   const PrecomputedAdmissionChecks *precomputed = nullptr,
+                   uint64_t entrySequenceOverride = 0)
     EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
 /**
