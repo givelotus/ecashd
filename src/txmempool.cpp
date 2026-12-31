@@ -1173,7 +1173,8 @@ bool CTxMemPool::CanFitRawTxBatch(
     size_t staged_nodes = 0;
     const CTxMemPoolEntry::Parents empty_links;
     const size_t edge_usage = 2 * memusage::IncrementalDynamicUsage(empty_links);
-    // An entry can also add an interior node, so this bound is deliberately high.
+    // Each input reserves its entry and one interior node. This is an estimate,
+    // not a bound.
     const size_t next_tx_node_usage = NextTxMap::EntryUsageUpperBound();
     std::set<TxId> staged;
     for (const auto *entry : entries) {
