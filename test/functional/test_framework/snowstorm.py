@@ -26,7 +26,7 @@ MESH_ARGS = [
     "-persistmempool=0",
     "-debug=0",
     "-checkmempool=0",
-    # Saves a proof filter of 3.8 MB per peer.
+    # Saves two proof filters, 0.15 MB, per peer.
     "-avalanche=0",
 ]
 

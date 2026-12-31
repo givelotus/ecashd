@@ -255,6 +255,9 @@ static constexpr auto AVG_ADDRESS_BROADCAST_INTERVAL{30s};
 /** Delay between rotating the peers we relay a particular address to */
 static constexpr auto ROTATE_ADDR_RELAY_DEST_INTERVAL{24h};
 
+/** The number of most recently announced proofs a peer can request. */
+static constexpr unsigned int PROOF_INVENTORY_MAX_RECENT_RELAY = 3500;
+
 /**
  * Average delay between feefilter broadcasts
  */
@@ -537,6 +540,8 @@ struct Peer {
             GUARDED_BY(m_proof_inventory_mutex){10000, 0.000001};
         /**
          * A rolling bloom filter of all announced Proofs CInvs to this peer.
+         * Allocated when the first proof is announced to the peer, so peers
+         * that are never sent a proof do not pay for it.
          */
         std::unique_ptr<CRollingBloomFilter> m_recently_announced_proofs
             GUARDED_BY(NetEventsInterface::g_msgproc_mutex);
@@ -546,7 +551,7 @@ struct Peer {
             if (!m_recently_announced_proofs) {
                 m_recently_announced_proofs =
                     std::make_unique<CRollingBloomFilter>(
-                        INVENTORY_MAX_RECENT_RELAY, 0.000001);
+                        PROOF_INVENTORY_MAX_RECENT_RELAY, 0.000001);
             }
             m_recently_announced_proofs->insert(proofid);
         }
