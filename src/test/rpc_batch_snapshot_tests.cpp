@@ -23,7 +23,9 @@
 #include <txmempool.h>
 #include <univalue.h>
 #include <util/strencodings.h>
+#include <util/task_runner.h>
 #include <validation.h>
+#include <validationinterface.h>
 
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>
@@ -178,10 +180,8 @@ BOOST_AUTO_TEST_CASE(atomic_batch_capacity_accounts_for_parent_child_links) {
         measured_usage = measured.DynamicMemoryUsage();
         next_tx_growth = measured.mapNextTx.DynamicMemoryUsage() - next_tx_before;
     }
-    // CanFitRawTxBatch reserves NextTxMap::EntryUsageUpperBound() per input: the
-    // entry and one interior node. The outpoint salt is drawn per process, so in
-    // some runs a route shares more nibbles and the child's inputs add more nodes;
-    // then the estimate falls short by exactly those, and by nothing else.
+    // CanFitRawTxBatch reserves NextTxMap::EntryUsageUpperBound() per input. That
+    // is an estimate: allow exactly what the map grew beyond it, and nothing else.
     const size_t reserved =
         child.vin.size() * CTxMemPool::NextTxMap::EntryUsageUpperBound();
     const size_t short_by = next_tx_growth > reserved ? next_tx_growth - reserved : 0;
@@ -199,6 +199,94 @@ BOOST_AUTO_TEST_CASE(atomic_batch_capacity_accounts_for_parent_child_links) {
             BOOST_CHECK_EQUAL(bounded.DynamicMemoryUsage(), measured_usage);
         }
     }
+}
+
+// The capacity check is an estimate. A batch that passes it and still takes the
+// pool over its limit is accepted, and the pool is trimmed.
+BOOST_AUTO_TEST_CASE(a_batch_over_the_estimate_trims_the_pool) {
+    struct Events final : public CValidationInterface {
+        std::vector<TxId> added, removed;
+        void TransactionsAddedToMempoolBatch(
+            const std::vector<MempoolAddedBatchItem> &items, int64_t) override {
+            BOOST_CHECK(removed.empty());
+            for (const auto &item : items) {
+                added.push_back(item.tx->GetId());
+            }
+        }
+        void TransactionRemovedFromMempool(const CTransactionRef &tx,
+                                           MemPoolRemovalReason reason,
+                                           uint64_t) override {
+            BOOST_CHECK(reason == MemPoolRemovalReason::SIZELIMIT);
+            removed.push_back(tx->GetId());
+        }
+    };
+    constexpr size_t FILLED{300};
+    const auto fill = [](CTxMemPool &pool, size_t first) {
+        LOCK2(cs_main, pool.cs);
+        for (size_t k = 0; k < FILLED; ++k) {
+            CMutableTransaction tx;
+            tx.vin.emplace_back(
+                COutPoint(TxId(uint256S(strprintf("%x", first + k))), 0));
+            tx.vout.emplace_back(1000 * SATOSHI, CScript() << OP_TRUE);
+            pool.addUnchecked(
+                TestMemPoolEntryHelper().Time(GetTime()).FromTx(tx));
+        }
+    };
+    const CScript spk = GetScriptForRawPubKey(coinbaseKey.GetPubKey());
+    const Amount value = m_coinbase_txns[0]->vout[0].nValue;
+    Chainstate &chainstate = m_node.chainman->ActiveChainstate();
+    // Repeat until the estimate falls short.
+    bool trimmed{false};
+    int i{0};
+    for (; i < 2000 && !trimmed; ++i) {
+        const size_t first{0x1000 + i * FILLED};
+        const auto parent = MakeTransactionRef(CreateValidMempoolTransaction(
+            m_coinbase_txns[0], 0, 1, coinbaseKey, spk,
+            value - (2000 + i) * SATOSHI, false));
+        const auto child = MakeTransactionRef(CreateValidMempoolTransaction(
+            parent, 0, 101, coinbaseKey, spk, value - (6000 + i) * SATOSHI,
+            false));
+        auto options = m_node.mempool->m_opts;
+        options.signals = nullptr;
+        size_t needed;
+        {
+            CTxMemPool pool(GetConfig(), options);
+            fill(pool, first);
+            LOCK(cs_main);
+            BOOST_REQUIRE(
+                ProcessRawTxBatch(chainstate, pool, {parent, child}, false)
+                    .m_state.IsValid());
+            needed = pool.DynamicMemoryUsage();
+        }
+        ValidationSignals signals(std::make_unique<util::ImmediateTaskRunner>());
+        Events events;
+        signals.RegisterValidationInterface(&events);
+        options.signals = &signals;
+        options.max_size_bytes = needed - 1;
+        CTxMemPool pool(GetConfig(), options);
+        fill(pool, first);
+        const auto result = WITH_LOCK(
+            cs_main, return ProcessRawTxBatch(chainstate, pool, {parent, child},
+                                              false));
+        BOOST_CHECK_LE(pool.DynamicMemoryUsage(), needed - 1);
+        if (result.m_state.IsValid()) {
+            trimmed = true;
+            BOOST_CHECK(events.added ==
+                        std::vector<TxId>({parent->GetId(), child->GetId()}));
+            BOOST_CHECK(!events.removed.empty());
+            BOOST_CHECK_EQUAL(pool.size() + events.removed.size(), FILLED + 2);
+            // They pay more than what filled the pool.
+            BOOST_CHECK(pool.exists(parent->GetId()));
+            BOOST_CHECK(pool.exists(child->GetId()));
+        } else {
+            BOOST_CHECK_EQUAL(result.m_state.GetRejectReason(), "mempool full");
+            BOOST_CHECK(events.added.empty() && events.removed.empty());
+            BOOST_CHECK_EQUAL(pool.size(), FILLED);
+        }
+        signals.UnregisterAllValidationInterfaces();
+    }
+    BOOST_CHECK(trimmed);
+    BOOST_TEST_MESSAGE("the estimate fell short on try " << i);
 }
 
 BOOST_AUTO_TEST_CASE(parallel_batch_decode_reports_earliest_error_without_admission) {
