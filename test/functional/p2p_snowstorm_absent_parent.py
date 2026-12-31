@@ -39,7 +39,7 @@ timeout at a time.
 import json
 import time
 
-from test_framework.snowstorm import MESH_ARGS, MESH_SIZE, SnowstormMesh
+from test_framework.snowstorm import MESH_ARGS, MESH_JOB_SLOTS, MESH_SIZE, SnowstormMesh
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
 from test_framework.wallet import MiniWallet
@@ -59,6 +59,9 @@ BURSTS = 12
 
 
 class SnowstormAbsentParentTest(SnowstormMesh, BitcoinTestFramework):
+    # A whole mesh: as heavy as several ordinary tests side by side.
+    job_slots = MESH_JOB_SLOTS
+
     def add_options(self, parser):
         parser.add_argument("--admitdelayms", type=int, default=ADMIT_DELAY_MS)
         parser.add_argument("--chains", type=int, default=CHAINS)

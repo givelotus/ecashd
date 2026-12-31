@@ -15,7 +15,9 @@ For a description of arguments recognized by test scripts, see
 
 import argparse
 import configparser
+import contextlib
 import datetime
+import io
 import json
 import logging
 import os
@@ -27,14 +29,17 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import unittest
 import xml.etree.ElementTree as ET
 from collections import deque
 from queue import Empty, Queue
 from typing import Any, Dict, NamedTuple, Set, Tuple
+from unittest import mock
 
 from test_framework import reporting, worker
 from test_framework.results import FAILED, PASSED, SKIPPED, JobResult, parse_job_name
+from test_framework.scheduling import SlotScheduler, most_at_once, simulate
 from test_framework.util import MAX_NODES, PORT_RANGE
 
 # Formatting. Default colors to empty strings.
@@ -93,6 +98,7 @@ TEST_FRAMEWORK_MODULES = [
     "muhash",
     "p2p_websocket",
     "results",
+    "scheduling",
     "script",
     "test_framework",
     "test_node",
@@ -312,6 +318,15 @@ def main():
     )
     parser.add_argument(
         "--exclude", "-x", help="specify a comma-separated-list of scripts to exclude."
+    )
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help=(
+            "do not run anything: print the order the selected tests would start"
+            " in with --jobs, the job slots each takes, and how many tests of"
+            " more than one slot would run at once"
+        ),
     )
     parser.add_argument(
         "--extended",
@@ -540,6 +555,11 @@ def main():
         test_list, durations, discovered, only_variants, run_extended
     )
 
+    if args.plan and test_list:
+        print_plan(test_list, discovered, durations, args.jobs)
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        sys.exit(0)
+
     if not test_list:
         print(
             "No valid test scripts specified. Check that your test is in one of the"
@@ -636,12 +656,15 @@ def run_tests(
         test_framework_tests.addTest(
             unittest.TestLoader().loadTestsFromName(f"test_framework.{module}")
         )
+    test_framework_tests.addTest(
+        unittest.TestLoader().loadTestsFromTestCase(RunnerTest)
+    )
     result = unittest.TextTestRunner(verbosity=1, failfast=True).run(
         test_framework_tests
     )
     if not result.wasSuccessful():
         logging.debug("Early exiting after failure in TestFramework unit tests")
-        sys.exit(False)
+        sys.exit(1)
 
     flags = [f"--cachedir={cache_dir}"] + args
 
@@ -744,9 +767,12 @@ def execute_test_processes(
     jsonl=None,
 ):
     update_queue = Queue()
-    job_queue = Queue()
+    # Tests start in list order, each when as many job slots as it takes
+    # (its `job_slots`, one unless declared) are free.
+    scheduler = SlotScheduler(num_jobs)
     failfast_event = threading.Event()
     test_results = []
+    collector_errors = []
 
     ##
     # Define some helper functions we will need for threading.
@@ -813,18 +839,22 @@ def execute_test_processes(
                 print(reporting.failure_block(result, tests_dir, details))
                 print()
 
-                # Write a symlink to the failed test directory for easy inspection
-                lastfailurepath = os.path.join(build_dir, "lastfailure")
-                if os.path.lexists(lastfailurepath):
-                    os.remove(lastfailurepath)
-                try:
-                    os.symlink(
-                        test_result.testdir, lastfailurepath, target_is_directory=True
-                    )
-                except OSError as e:
-                    if os.name == "nt":
-                        pass
-                    raise e
+                # Write a symlink to the failed test directory for easy
+                # inspection. A test that was never started has none.
+                if test_result.testdir:
+                    lastfailurepath = os.path.join(build_dir, "lastfailure")
+                    if os.path.lexists(lastfailurepath):
+                        os.remove(lastfailurepath)
+                    try:
+                        os.symlink(
+                            test_result.testdir,
+                            lastfailurepath,
+                            target_is_directory=True,
+                        )
+                    except OSError as e:
+                        if os.name == "nt":
+                            pass
+                        raise e
 
                 if failfast:
                     logging.debug("Early exiting after test failure")
@@ -838,19 +868,29 @@ def execute_test_processes(
         """
         handle_update_messages waits for messages to be sent from handle_test_cases via the
         update_queue.  It serializes the results so we can print nice status update messages.
+        An error here is kept for the end of the run: were this thread to stop, the run
+        would wait for it forever.
         """
         running_jobs = {}
 
         while True:
-            message = None
+            received = False
             try:
-                message = update_queue.get(True, poll_timeout)
+                try:
+                    message = update_queue.get(True, poll_timeout)
+                    received = True
+                except Empty:
+                    show_status(running_jobs)
+                    continue
                 if message is None:
                     break
                 handle_message(message, running_jobs)
-                update_queue.task_done()
-            except Empty:
-                show_status(running_jobs)
+            except Exception as e:
+                traceback.print_exc()
+                collector_errors.append(e)
+            finally:
+                if received:
+                    update_queue.task_done()
 
     def handle_test_cases(slot):
         """
@@ -859,18 +899,34 @@ def execute_test_processes(
         It also reports start and result messages to handle_update_messages
         """
         while True:
-            test = job_queue.get()
-            if test is None:
+            taken = scheduler.take()
+            if taken is None:
                 break
+            test, job_slots = taken
             # Signal that the test is starting to inform the poor waiting
             # programmer
             update_queue.put(test)
             test.on_progress = lambda event, test=test: update_queue.put(
                 Progress(test.test_num, test.test_case, event)
             )
-            result = test.run(slot)
+            start_time = time.time()
+            try:
+                result = test.run(slot)
+            except Exception:
+                # The test could not be run (no process could be started, for
+                # example): that is its result, and the next test goes on.
+                result = TestResult(
+                    test.test_num,
+                    test.test_case,
+                    "",
+                    "Failed",
+                    time.time() - start_time,
+                    "",
+                    traceback.format_exc(),
+                )
+            finally:
+                scheduler.release(job_slots)
             update_queue.put(result)
-            job_queue.task_done()
 
     ##
     # Setup our threads, and start sending tasks
@@ -882,10 +938,12 @@ def execute_test_processes(
     resultCollector.start()
 
     # Start some worker threads
+    workers = []
     for slot in range(num_jobs):
         t = threading.Thread(target=handle_test_cases, args=(slot,))
         t.daemon = True
         t.start()
+        workers.append(t)
 
     # Push all our test cases into the job queue. A test file that could not
     # be imported, or defines no test, fails without being started.
@@ -895,7 +953,8 @@ def execute_test_processes(
             update_queue.put(TestCase(i, t, tests_dir, tmpdir, failfast_event, flags))
             update_queue.put(TestResult(i, t, "", "Failed", 0, "", error))
             continue
-        job_queue.put(
+        spec = (discovered or {}).get(parse_job_name(t)[0])
+        scheduler.put(
             TestCase(
                 i,
                 t,
@@ -903,21 +962,35 @@ def execute_test_processes(
                 tmpdir,
                 failfast_event,
                 flags,
-                spec=(discovered or {}).get(parse_job_name(t)[0]),
+                spec=spec,
                 timeout=test_timeout,
-            )
+            ),
+            (spec or {}).get("job_slots", 1),
         )
 
     # Wait for all the jobs to be completed
-    job_queue.join()
+    scheduler.close()
+    for t in workers:
+        t.join()
 
     # Wait for all the results to be compiled
     update_queue.join()
 
-    # Flush our queues so the threads exit
+    # Every test asked for has a result. One that was lost, however that
+    # happened, did not pass.
+    reported = {result.num for result in test_results}
+    for i, t in enumerate(test_list):
+        if i not in reported:
+            error = "The test runner has no result of this test"
+            update_queue.put(TestResult(i, t, "", "Failed", 0, "", error))
+    update_queue.join()
+    assert len(test_results) == len(test_list)
+
+    # Flush our queue so the collector exits
     update_queue.put(None)
-    for _ in range(num_jobs):
-        job_queue.put(None)
+
+    if collector_errors:
+        raise RuntimeError("Reporting the results failed") from collector_errors[0]
 
     return test_results
 
@@ -1151,6 +1224,65 @@ class TestResult:
         return self.status != "Failed"
 
 
+class RunnerTest(unittest.TestCase):
+    """A run in which something went wrong ends, and fails."""
+
+    def run_with(self, num_jobs, error):
+        """30 tests of which the third raises `error`. Returns the failed
+        ones, {name: stderr}."""
+
+        def run(test, slot):
+            if test.test_num == 2:
+                raise error
+            return TestResult(test.test_num, test.test_case, "", "Passed", 0, "", "")
+
+        test_list = [f"test{i}.py" for i in range(30)]
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.object(TestCase, "run", run),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            results = execute_test_processes(
+                num_jobs, test_list, tmpdir, tmpdir, tmpdir, []
+            )
+        self.assertEqual(sorted(r.name for r in results), sorted(test_list))
+        return {r.name: r.stderr for r in results if not r.was_successful}
+
+    def test_a_test_that_cannot_be_run_fails(self):
+        for num_jobs in (1, 4):
+            failed = self.run_with(num_jobs, OSError("cannot fork"))
+            self.assertEqual(list(failed), ["test2.py"])
+            self.assertIn("OSError: cannot fork", failed["test2.py"])
+
+    def test_a_lost_result_fails(self):
+        # SystemExit ends the worker thread without a word: with one job the
+        # tests behind it are never run either.
+        failed = self.run_with(4, SystemExit())
+        self.assertEqual(list(failed), ["test2.py"])
+        self.assertIn("no result", failed["test2.py"])
+        failed = self.run_with(1, SystemExit())
+        self.assertEqual(len(failed), 28)
+
+    def test_an_error_while_reporting_ends_the_run(self):
+        with (
+            mock.patch.object(reporting, "finish_line", side_effect=OSError("disk")),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(RuntimeError, "Reporting the results failed"),
+        ):
+            self.run_with(4, OSError("cannot fork"))
+
+    def test_failed_unit_tests_fail_the_run(self):
+        with (
+            mock.patch.object(unittest.TextTestRunner, "run") as run,
+            mock.patch(f"{__name__}.TEST_FRAMEWORK_MODULES", []),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(SystemExit) as end,
+        ):
+            run.return_value.wasSuccessful.return_value = False
+            run_tests(["test0.py"], "", "", None, "", 1, "")
+        self.assertEqual(end.exception.code, 1)
+
+
 def discover_tests(tests_dir, src_dir, test_list):
     """Import the selected test files in a separate process (importing can
     have side effects) and return {file: spec} from test_framework.discovery.
@@ -1239,8 +1371,12 @@ def get_tests_to_run(
     """
     Returns the test jobs to run: every variant of each test, unless
     only_variants[test] names some, and without the extended ones unless
-    run_extended. The longest tests (from earlier runs' durations, else the
-    extended ones) come first, to make the best use of parallel jobs.
+    run_extended. The longest come first, from earlier runs' durations: a run
+    cannot end before its longest test does, however many jobs there are. An
+    extended test never run here counts as the longest, any other as a
+    minute. Among equals the tests of fewer job slots come first: they start
+    beside each other, while one that takes many slots holds back everything
+    behind it until that many are free.
     """
     known = {x["name"]: x["time"] for x in durations.existing_timings}
 
@@ -1251,6 +1387,7 @@ def get_tests_to_run(
         spec = (discovered or {}).get(test_name, {})
         variants = spec.get("variants", [])
         extended = spec.get("extended", [])
+        job_slots = spec.get("job_slots", 1)
         wanted = (only_variants or {}).get(test_name)
         for i, variant in enumerate(variants or [None]):
             if wanted is not None and variant not in wanted:
@@ -1258,10 +1395,38 @@ def get_tests_to_run(
             if variant in extended and not run_extended:
                 continue
             name = test_name if i == 0 else f"{test_name}[{variant}]"
-            jobs.append((name, variant in extended))
+            jobs.append((name, variant in extended, job_slots))
 
-    jobs.sort(key=lambda job: (-known.get(job[0], 0), not job[1], job[0]))
-    return [name for name, _ in jobs]
+    def start_order(job):
+        name, extended, job_slots = job
+        never_run_and_long = extended and name not in known
+        return (not never_run_and_long, -known.get(name, 60), job_slots, name)
+
+    jobs.sort(key=start_order)
+    return [name for name, _, _ in jobs]
+
+
+def print_plan(test_list, discovered, durations, num_jobs):
+    """Print when each test would start with `num_jobs` job slots, from the
+    durations of earlier runs (a minute for a test never run here)."""
+    known = {x["name"]: x["time"] for x in durations.existing_timings}
+    jobs = [
+        (
+            name,
+            (discovered or {}).get(parse_job_name(name)[0], {}).get("job_slots", 1),
+            max(1, known.get(name, 60)),
+        )
+        for name in test_list
+    ]
+    schedule = simulate(num_jobs, jobs)
+    print(f"{'start':>7} {'end':>7} {'slots':>5}  test")
+    for start, end, name, slots in schedule:
+        print(f"{start:>7.0f} {end:>7.0f} {slots:>5}  {name}")
+    heavy, slots = most_at_once(schedule, lambda name, weight: weight > 1)
+    print(
+        f"\n{len(schedule)} tests on {num_jobs} job slots: at most {heavy} tests of"
+        f" more than one slot at once, at most {slots} slots in use"
+    )
 
 
 class RPCCoverage:
