@@ -40,8 +40,6 @@ using util::ToString;
 
 BOOST_FIXTURE_TEST_SUITE(validation_chainstatemanager_tests, TestingSetup)
 
-// A chainstate switch must replace the last immutable RPC generation even
-// though the ChainstateManager object's address remains unchanged.
 struct MainnetSetup : public TestingSetup {
     MainnetSetup() : TestingSetup(ChainType::MAIN) {}
 };
@@ -71,6 +69,8 @@ BOOST_FIXTURE_TEST_CASE(first_header_progress_after_boot_is_reported,
     BOOST_CHECK(progress_is_reported(251ms));
 }
 
+// A chainstate switch must replace the last immutable RPC generation even
+// though the ChainstateManager object's address remains unchanged.
 BOOST_FIXTURE_TEST_CASE(snapshot_activation_publishes_new_rpc_tip, TestChain100Setup) {
     mineBlocks(10);
     auto &manager = *m_node.chainman;
