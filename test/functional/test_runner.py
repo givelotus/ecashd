@@ -439,6 +439,8 @@ def main():
         ),
     )
     args, unknown_args = parser.parse_known_args()
+    args.jobs = 12
+    threading.Thread(target=watch_memory, daemon=True).start()
     # First: with --jsonl-file=-, everything else printed goes to stderr
     jsonl = reporting.open_jsonl(args.jsonl_file)
 
@@ -746,6 +748,22 @@ def run_tests(
     all_passed = all(res.was_successful for res in test_results) and coverage_passed
 
     sys.exit(not all_passed)
+
+
+def watch_memory(limit_gib=26):
+    """Measurement only: print the machine's used memory, and stop above the limit."""
+    peak = 0
+    for second in range(10**6):
+        with open("/proc/meminfo", encoding="ascii") as file:
+            kib = {line.split(":")[0]: int(line.split()[1]) for line in file}
+        used = (kib["MemTotal"] - kib["MemAvailable"]) / 2**20
+        peak = max(peak, used)
+        if second % 10 == 0 or used > limit_gib:
+            print(f"MEMORY {used:.1f} GiB, peak {peak:.1f}", flush=True)
+        if used > limit_gib:
+            subprocess.run(["pkill", "-9", "ecashd"], check=False)
+            os._exit(1)
+        time.sleep(1)
 
 
 def max_jobs():
