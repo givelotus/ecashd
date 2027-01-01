@@ -29,8 +29,7 @@ Changes since 0.34.6
 Going back to 0.34.6 after running this version needs `-reindex`. As with every
 change of version, the older version does not open the newer block index.
 
-Changes in 0.34.6
------------------
+# eCashd 0.34.6 Release Notes
 
  - macOS builds require macOS 13.3 or later.
  - `importdescriptors` now rejects a `range` ending at 2147483647 (2^31-1), as
